@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Twitch-Chat vorlesen (Text-to-Speech)</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0e0e10;
+    --panel: #18181b;
+    --inset: #0e0e10;
+    --raised: #1f1f23;
+    --border: #303038;
+    --text: #efeff1;
+    --muted: #adadb8;
+    --accent: #9147ff;
+    --accent-hover: #a970ff;
+    --ok: #1fbf75;
+    --warn: #e6a23c;
+    --bad: #f0616d;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 48px; }
+  header { margin-bottom: 16px; }
+  header h1 { margin: 0 0 4px; font-size: 1.6rem; line-height: 1.2; }
+  header p { margin: 0; color: var(--muted); }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+    margin-bottom: 16px;
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: .8rem;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  h2 label, h2 .note {
+    text-transform: none;
+    letter-spacing: 0;
+    font-weight: 400;
+    font-size: .85rem;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+  }
+  h2 .note { cursor: default; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  .channel-row { display: flex; align-items: stretch; gap: 8px; }
+  .prefix {
+    display: flex; align-items: center;
+    color: var(--muted); background: var(--raised);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 0 10px; white-space: nowrap;
+  }
+  @media (max-width: 520px) { .prefix { display: none; } }
+
+  input[type="text"], input[type="number"], select {
+    width: 100%; min-width: 0;
+    background: var(--inset); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 9px 10px; font: inherit;
+  }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  input[type="checkbox"] { accent-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  button {
+    background: #2a2a2e; color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 9px 14px; font: inherit; font-weight: 600;
+    cursor: pointer; white-space: nowrap;
+  }
+  button:hover:not(:disabled) { background: #35353b; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); }
+  button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+  button.danger { background: #b3261e; border-color: #b3261e; }
+  button.danger:hover:not(:disabled) { background: #c9372e; }
+
+  .row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .field { margin-bottom: 12px; }
+  .field > label {
+    display: flex; justify-content: space-between; gap: 8px;
+    margin-bottom: 4px; color: var(--muted); font-size: .88rem;
+  }
+  .field output { color: var(--text); font-variant-numeric: tabular-nums; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+  @media (max-width: 420px) { .two { grid-template-columns: 1fr; } }
+  .two label { display: block; margin-bottom: 4px; color: var(--muted); font-size: .88rem; }
+  .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; cursor: pointer; }
+  .check input { margin: 3px 0 0; flex: none; }
+  .hint { margin: 6px 0 0; color: var(--muted); font-size: .85rem; }
+  .hint + .field { margin-top: 14px; }
+
+  .status { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; color: var(--muted); font-size: .92rem; }
+  .status .dot { width: 10px; height: 10px; border-radius: 50%; background: #555; flex: none; }
+  .status[data-state="connecting"] .dot,
+  .status[data-state="reconnecting"] .dot { background: var(--warn); }
+  .status[data-state="connected"] .dot { background: var(--ok); box-shadow: 0 0 0 4px rgba(31, 191, 117, .2); }
+  .status[data-state="error"] .dot { background: var(--bad); }
+
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 8px; margin: 14px 0 12px; }
+  .stats div { background: var(--raised); border-radius: 8px; padding: 8px 10px; text-align: center; }
+  .stats b { display: block; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
+  .stats span { color: var(--muted); font-size: .78rem; }
+
+  .now {
+    background: var(--raised); border-left: 3px solid var(--accent); border-radius: 6px;
+    padding: 8px 10px; min-height: 40px; overflow-wrap: anywhere;
+  }
+  .now.idle { color: var(--muted); border-left-color: #444; }
+
+  .chat {
+    height: 360px; overflow-y: auto;
+    background: var(--inset); border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 10px; font-size: .93rem;
+  }
+  .chat[hidden] { display: none; }
+  .msg { padding: 2px 0; overflow-wrap: anywhere; opacity: .5; }
+  .msg .name { font-weight: 700; margin-right: 6px; }
+  .msg .text.action { font-style: italic; }
+  .msg.queued, .msg.active, .msg.done { opacity: 1; }
+  .msg.active { background: rgba(145, 71, 255, .2); border-radius: 4px; }
+  .msg.skipped, .msg.dropped { opacity: .4; }
+  .msg[data-state]::after {
+    content: attr(data-state);
+    margin-left: 8px; padding: 0 6px;
+    font-size: .7rem; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 999px; white-space: nowrap;
+  }
+  .msg.sys { color: var(--warn); opacity: 1; font-style: italic; }
+
+  .warn-box {
+    background: rgba(240, 97, 109, .12); border: 1px solid var(--bad); color: #ffd7da;
+    border-radius: 8px; padding: 10px 12px; margin-bottom: 16px;
+  }
+  footer { color: var(--muted); font-size: .85rem; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Twitch-Chat vorlesen</h1>
+    <p>Liest jede Chatnachricht eines beliebigen Twitch-Kanals laut vor – direkt im Browser, ohne Login.</p>
+  </header>
+
+  <div id="noTts" class="warn-box" hidden>
+    Dieser Browser unterstützt keine Sprachausgabe (<code>speechSynthesis</code>). Der Chat wird trotzdem angezeigt.
+  </div>
+
+  <section class="card">
+    <form id="connectForm" class="channel-row" autocomplete="off">
+      <span class="prefix" aria-hidden="true">twitch.tv/</span>
+      <label class="sr-only" for="channel">Kanalname</label>
+      <input id="channel" type="text" placeholder="kanalname" autocapitalize="none" spellcheck="false" enterkeyhint="go">
+      <button id="connectBtn" type="submit" class="primary">Verbinden</button>
+    </form>
+    <div id="status" class="status" data-state="disconnected" role="status" aria-live="polite">
+      <span class="dot"></span><span id="statusText">Nicht verbunden</span>
+    </div>
+  </section>
+
+  <div class="grid">
+    <div>
+      <section class="card">
+        <h2>Steuerung</h2>
+        <div class="row">
+          <button id="pauseBtn" type="button" disabled>Pause</button>
+          <button id="skipBtn" type="button" disabled>Nächste überspringen</button>
+          <button id="clearBtn" type="button" disabled>Warteschlange leeren</button>
+          <button id="testBtn" type="button">Testnachricht</button>
+        </div>
+        <div class="stats">
+          <div><b id="statReceived">0</b><span>Empfangen</span></div>
+          <div><b id="statQueue">0</b><span>Warteschlange</span></div>
+          <div><b id="statSpoken">0</b><span>Vorgelesen</span></div>
+          <div><b id="statSkipped">0</b><span>Übersprungen</span></div>
+          <div><b id="statDropped">0</b><span>Verworfen</span></div>
+        </div>
+        <div id="now" class="now idle">Nichts in der Warteschlange.</div>
+      </section>
+
+      <section class="card">
+        <h2>Chat <label><input type="checkbox" id="showChat" checked> anzeigen</label></h2>
+        <div id="chat" class="chat"></div>
+      </section>
+    </div>
+
+    <div>
+      <section class="card">
+        <h2>Stimme</h2>
+        <div class="field">
+          <label for="voice">Stimme</label>
+          <select id="voice"></select>
+          <p class="hint">Die verfügbaren Stimmen kommen vom Betriebssystem bzw. Browser.</p>
+          <p id="noVoices" class="hint" hidden>
+            Es wurden keine Stimmen gefunden. Windows, macOS, Android und iOS bringen Stimmen mit;
+            unter Linux hilft zum Beispiel das Paket <code>speech-dispatcher</code>.
+          </p>
+        </div>
+        <div class="field">
+          <label for="volume">Lautstärke <output id="volumeOut" for="volume">100 %</output></label>
+          <input type="range" id="volume" min="0" max="1" step="0.05" value="1">
+        </div>
+        <div class="field">
+          <label for="rate">Tempo <output id="rateOut" for="rate">1,0×</output></label>
+          <input type="range" id="rate" min="0.5" max="2" step="0.1" value="1">
+        </div>
+        <div class="field">
+          <label for="pitch">Tonhöhe <output id="pitchOut" for="pitch">1,0</output></label>
+          <input type="range" id="pitch" min="0" max="2" step="0.1" value="1">
+        </div>
+        <label class="check"><input type="checkbox" id="readUser"> Benutzernamen mitlesen („Name sagt: …“)</label>
+      </section>
+
+      <section class="card">
+        <h2>Filter <span class="note">standardmäßig aus – es wird jede Nachricht gelesen</span></h2>
+        <label class="check"><input type="checkbox" id="skipCommands"> Befehle überspringen (Nachrichten, die mit „!“ beginnen)</label>
+        <label class="check"><input type="checkbox" id="skipEmotes"> Twitch-Emotes und Emoji überspringen</label>
+        <label class="check"><input type="checkbox" id="skipLinks"> Links überspringen</label>
+
+        <div class="two">
+          <div>
+            <label for="maxLen">Max. Zeichen pro Nachricht</label>
+            <input type="number" id="maxLen" min="10" max="1000" step="10" value="200">
+          </div>
+          <div>
+            <label for="maxQueue">Max. Warteschlange</label>
+            <input type="number" id="maxQueue" min="1" max="100" step="1" value="10">
+          </div>
+        </div>
+        <p class="hint">Ist die Warteschlange voll, wird die älteste Nachricht verworfen – so bleibt die Stimme aktuell.</p>
+
+        <div class="field">
+          <label for="ignoreUsers">Benutzer ignorieren (Kommagetrennt)</label>
+          <input type="text" id="ignoreUsers" placeholder="z. B. StreamElements, Nightbot">
+        </div>
+        <div class="field">
+          <label for="ignoreWords">Wörter entfernen (Kommagetrennt)</label>
+          <input type="text" id="ignoreWords" placeholder="z. B. OMEGALUL, LUL">
+          <p class="hint">Tipp: BTTV-, FFZ- und 7TV-Emotes stehen nicht im emotes-Tag von Twitch – trage sie hier ein, damit sie nicht vorgelesen werden.</p>
+        </div>
+        <label class="check"><input type="checkbox" id="skipWhole"> Ganze Nachricht überspringen, wenn eines der Wörter vorkommt</label>
+      </section>
+    </div>
+  </div>
+
+  <footer>
+    Läuft komplett im Browser: Die einzige Verbindung ist die zum Twitch-Chat; Einstellungen werden nur lokal im Browser gespeichert.
+    Die Sprachausgabe benötigt Lautsprecher und einen Browser mit Web Speech API (Chrome, Edge, Firefox, Safari).
+  </footer>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  /* ------------------------------------------------------------------ */
+  /* Hilfen                                                              */
+  /* ------------------------------------------------------------------ */
+  const $ = (id) => document.getElementById(id);
+  const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+  const toInt = (v, fallback) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : fallback; };
+  const fmt = (n) => n.toFixed(1).replace('.', ',');
+  const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const splitList = (s) => String(s || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+
+  const IRC_URL = 'wss://irc-ws.chat.twitch.tv:443';
+  const STORE_KEY = 'twitch-chat-tts:v1';
+  const MAX_CHAT_LINES = 200;
+
+  const synth = window.speechSynthesis || null;
+
+  /* ------------------------------------------------------------------ */
+  /* Einstellungen (werden im localStorage gespeichert)                  */
+  /* ------------------------------------------------------------------ */
+  const DEFAULTS = {
+    channel: '',
+    voiceURI: '',
+    volume: 1,
+    rate: 1,
+    pitch: 1,
+    readUser: true,
+    skipCommands: false,
+    skipEmotes: false,
+    skipLinks: false,
+    skipWhole: false,
+    maxLen: 200,
+    maxQueue: 10,
+    ignoreUsers: '',
+    ignoreWords: '',
+    showChat: true
+  };
+  const settings = Object.assign({}, DEFAULTS);
+
+  // Element-ID -> [Einstellungs-Schlüssel, Typ]
+  const CONTROLS = {
+    channel:     ['channel', 'text'],
+    voice:       ['voiceURI', 'select'],
+    volume:      ['volume', 'range'],
+    rate:        ['rate', 'range'],
+    pitch:       ['pitch', 'range'],
+    readUser:    ['readUser', 'bool'],
+    skipCommands:['skipCommands', 'bool'],
+    skipEmotes:  ['skipEmotes', 'bool'],
+    skipLinks:   ['skipLinks', 'bool'],
+    skipWhole:   ['skipWhole', 'bool'],
+    maxLen:      ['maxLen', 'int'],
+    maxQueue:    ['maxQueue', 'int'],
+    ignoreUsers: ['ignoreUsers', 'text'],
+    ignoreWords: ['ignoreWords', 'text'],
+    showChat:    ['showChat', 'bool']
+  };
+
+  function loadSettings() {
+    try {
+      const raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        const saved = JSON.parse(raw);
+        for (const key of Object.keys(DEFAULTS)) {
+          if (typeof saved[key] === typeof DEFAULTS[key]) settings[key] = saved[key];
+        }
+      }
+    } catch (e) { /* kein Speicher verfügbar – dann eben ohne */ }
+  }
+
+  function saveSettings() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(settings)); } catch (e) { /* ignorieren */ }
+  }
+
+  function initControls() {
+    for (const [id, [key, type]] of Object.entries(CONTROLS)) {
+      const el = $(id);
+      if (type === 'bool') el.checked = !!settings[key];
+      else el.value = settings[key];
+
+      const handler = () => {
+        if (type === 'bool') settings[key] = el.checked;
+        else if (type === 'range') settings[key] = clamp(parseFloat(el.value) || 0, parseFloat(el.min), parseFloat(el.max));
+        else if (type === 'int') settings[key] = clamp(toInt(el.value, DEFAULTS[key]), parseInt(el.min, 10), parseInt(el.max, 10));
+        else settings[key] = el.value;
+        onSettingChange(key);
+      };
+      el.addEventListener(type === 'range' ? 'input' : 'change', handler);
+    }
+  }
+
+  function onSettingChange(key) {
+    if (key === 'volume' || key === 'rate' || key === 'pitch') {
+      updateSliderOutputs();
+      if (tts.current) {
+        tts.current.volume = settings.volume;
+        tts.current.rate = settings.rate;
+        tts.current.pitch = settings.pitch;
+      }
+    } else if (key === 'voiceURI') {
+      wantedVoiceURI = settings.voiceURI;
+      const v = getSelectedVoice();
+      if (v && tts.current) {
+        try { tts.current.voice = v; tts.current.lang = v.lang; } catch (e) { /* nur für die nächste Nachricht */ }
+      }
+    } else if (key === 'showChat') {
+      $('chat').hidden = !settings.showChat;
+      if (!settings.showChat) $('chat').textContent = '';
+    }
+    saveSettings();
+  }
+
+  function updateSliderOutputs() {
+    $('volumeOut').textContent = Math.round(settings.volume * 100) + ' %';
+    $('rateOut').textContent = fmt(settings.rate) + '×';
+    $('pitchOut').textContent = fmt(settings.pitch);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Stimmen                                                             */
+  /* ------------------------------------------------------------------ */
+  let voices = [];
+  let wantedVoiceURI = ''; // beim Laden gemerkte Wunschstimme (manche Browser liefern die Liste erst nach und nach)
+
+  function populateVoices(allowFallback) {
+    if (!synth) return;
+    voices = synth.getVoices() || [];
+    const sel = $('voice');
+    sel.textContent = '';
+
+    $('noVoices').hidden = voices.length > 0;
+    if (!voices.length) {
+      const opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = 'Keine Stimmen verfügbar';
+      sel.appendChild(opt);
+      return;
+    }
+
+    const sorted = voices.slice().sort((a, b) => a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name));
+    for (const v of sorted) {
+      const opt = document.createElement('option');
+      opt.value = v.voiceURI;
+      opt.textContent = v.name + ' (' + v.lang + ')' + (v.localService ? '' : ' – online');
+      sel.appendChild(opt);
+    }
+
+    let pick = sorted.find((v) => v.voiceURI === wantedVoiceURI);
+    if (!pick && (allowFallback || !settings.voiceURI)) {
+      // Bevorzugt eine deutsche Stimme (lokal vor online), sonst die Standardstimme des Systems.
+      const isGerman = (v) => /^de([-_]|$)/i.test(v.lang);
+      pick = sorted.find((v) => isGerman(v) && v.localService) ||
+             sorted.find(isGerman) ||
+             sorted.find((v) => v.default) ||
+             sorted[0];
+    }
+    if (pick) {
+      wantedVoiceURI = pick.voiceURI;
+      settings.voiceURI = pick.voiceURI;
+      sel.value = pick.voiceURI;
+    } else {
+      sel.value = sorted[0].voiceURI; // Wunschstimme noch nicht in der Liste
+    }
+  }
+
+  function getSelectedVoice() {
+    return voices.find((v) => v.voiceURI === settings.voiceURI) || null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Sprachausgabe (eigene Warteschlange, damit nichts verloren geht)    */
+  /* ------------------------------------------------------------------ */
+  const tts = {
+    queue: [],        // { text, el }
+    current: null,    // aktuelle SpeechSynthesisUtterance (Referenz halten!)
+    currentItem: null,
+    speaking: false,
+    paused: false,
+    token: 0,         // erhöht sich bei jedem Abbruch, damit alte Events ignoriert werden
+    watchdog: null,
+    delay: null
+  };
+  const stats = { received: 0, spoken: 0, skipped: 0, dropped: 0 };
+
+  const STATE_LABEL = {
+    queued: 'wartet',
+    active: 'wird gelesen',
+    done: 'gelesen',
+    skipped: 'übersprungen',
+    dropped: 'verworfen',
+    error: 'Fehler'
+  };
+
+  function mark(item, state) {
+    const el = item && item.el;
+    if (!el) return;
+    el.className = 'msg ' + state;
+    el.dataset.state = STATE_LABEL[state] || '';
+  }
+
+  function speakNext() {
+    if (!synth || tts.speaking || tts.paused || tts.delay) { updateTtsUi(); return; }
+    const item = tts.queue.shift();
+    if (!item) { updateTtsUi(); return; }
+
+    const u = new SpeechSynthesisUtterance(item.text);
+    const voice = getSelectedVoice();
+    if (voice) { u.voice = voice; u.lang = voice.lang; } else { u.lang = 'de-DE'; }
+    u.volume = settings.volume;
+    u.rate = settings.rate;
+    u.pitch = settings.pitch;
+
+    const myToken = ++tts.token;
+    tts.current = u;
+    tts.currentItem = item;
+    tts.speaking = true;
+    mark(item, 'active');
+    updateTtsUi();
+
+    const finish = (failed) => {
+      if (myToken !== tts.token || !tts.speaking) return;
+      clearTimeout(tts.watchdog);
+      tts.watchdog = null;
+      tts.current = null;
+      tts.currentItem = null;
+      tts.speaking = false;
+      if (failed) { stats.skipped++; mark(item, 'error'); } else { stats.spoken++; mark(item, 'done'); }
+      updateTtsUi();
+      speakNext();
+    };
+    u.onend = () => finish(false);
+    u.onerror = () => finish(true);
+
+    try {
+      synth.speak(u);
+    } catch (e) {
+      finish(true);
+      return;
+    }
+
+    // Watchdog: falls der Browser kein "end"-Event liefert, geht es trotzdem weiter.
+    const seconds = Math.max(10, item.text.length / (12 * Math.max(0.5, settings.rate)) + 8);
+    tts.watchdog = setTimeout(() => {
+      if (myToken !== tts.token || !tts.speaking) return;
+      try { synth.cancel(); } catch (e) { /* ignorieren */ }
+      finish(true);
+    }, seconds * 1000);
+  }
+
+  // Nach einem cancel() direkt wieder zu sprechen ist in manchen Browsern unzuverlässig.
+  function speakNextSoon() {
+    if (tts.delay) return;
+    tts.delay = setTimeout(() => { tts.delay = null; speakNext(); }, 80);
+  }
+
+  function abortCurrent() {
+    const item = tts.currentItem;
+    tts.token++;
+    clearTimeout(tts.watchdog);
+    tts.watchdog = null;
+    tts.current = null;
+    tts.currentItem = null;
+    tts.speaking = false;
+    try { synth.cancel(); } catch (e) { /* ignorieren */ }
+    return item;
+  }
+
+  function skipCurrent() {
+    if (tts.paused) {
+      const item = tts.queue.shift();
+      if (item) { stats.skipped++; mark(item, 'skipped'); }
+      updateTtsUi();
+      return;
+    }
+    if (!tts.speaking) return;
+    const item = abortCurrent();
+    if (item) { stats.skipped++; mark(item, 'skipped'); }
+    updateTtsUi();
+    speakNextSoon();
+  }
+
+  function clearQueue() {
+    for (const item of tts.queue) mark(item, 'dropped');
+    stats.dropped += tts.queue.length;
+    tts.queue.length = 0;
+    if (tts.speaking) {
+      const item = abortCurrent();
+      if (item) { stats.skipped++; mark(item, 'skipped'); }
+    }
+    updateTtsUi();
+  }
+
+  function queueLimit() {
+    return clamp(toInt(settings.maxQueue, DEFAULTS.maxQueue), 1, 100);
+  }
+
+  function setPaused(paused) {
+    if (paused === tts.paused) return;
+    tts.paused = paused;
+    if (paused && tts.speaking) {
+      // Statt synth.pause() (in Chrome unzuverlässig) abbrechen und die Nachricht wieder einreihen.
+      const item = abortCurrent();
+      if (item) {
+        tts.queue.unshift(item);
+        // Die unterbrochene Nachricht hat Vorrang; dafür fallen notfalls die neuesten weg.
+        while (tts.queue.length > queueLimit()) {
+          const newest = tts.queue.pop();
+          stats.dropped++;
+          mark(newest, 'dropped');
+        }
+        mark(item, 'queued');
+      }
+    }
+    if (!paused) speakNextSoon();
+    updateTtsUi();
+  }
+
+  function enqueue(text, el) {
+    while (tts.queue.length >= queueLimit()) {
+      const old = tts.queue.shift();
+      stats.dropped++;
+      mark(old, 'dropped');
+    }
+    const item = { text, el };
+    tts.queue.push(item);
+    mark(item, 'queued');
+    updateTtsUi();
+    speakNext();
+  }
+
+  function updateTtsUi() {
+    $('statReceived').textContent = stats.received;
+    $('statQueue').textContent = tts.queue.length;
+    $('statSpoken').textContent = stats.spoken;
+    $('statSkipped').textContent = stats.skipped;
+    $('statDropped').textContent = stats.dropped;
+
+    const now = $('now');
+    if (tts.paused) {
+      now.textContent = 'Pausiert.';
+      now.classList.add('idle');
+    } else if (tts.currentItem) {
+      now.textContent = tts.currentItem.text;
+      now.classList.remove('idle');
+    } else {
+      now.textContent = 'Nichts in der Warteschlange.';
+      now.classList.add('idle');
+    }
+
+    const hasWork = tts.speaking || tts.queue.length > 0;
+    $('pauseBtn').textContent = tts.paused ? 'Weiter' : 'Pause';
+    $('pauseBtn').disabled = !hasWork && !tts.paused;
+    $('skipBtn').disabled = !hasWork;
+    $('clearBtn').disabled = !hasWork;
+  }
+
+  // Chrome hängt gelegentlich mitten im Sprechen: ein resume() löst das.
+  setInterval(() => {
+    if (!synth || !tts.speaking) return;
+    try { if (synth.speaking && !synth.paused) synth.resume(); } catch (e) { /* ignorieren */ }
+  }, 10000);
+
+  /* ------------------------------------------------------------------ */
+  /* Textaufbereitung                                                    */
+  /* ------------------------------------------------------------------ */
+  const LINK_RE = /(?:https?:\/\/|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|de|net|org|tv|gg|io|me|xyz|ly|co|uk|eu|info|online|shop|dev|app)\b\S*/gi;
+
+  const listCache = { usersSrc: null, users: new Set(), wordsSrc: null, wordRe: null };
+
+  function ignoredUsers() {
+    if (listCache.usersSrc !== settings.ignoreUsers) {
+      listCache.usersSrc = settings.ignoreUsers;
+      listCache.users = new Set(splitList(settings.ignoreUsers));
+    }
+    return listCache.users;
+  }
+
+  function wordRegex() {
+    if (listCache.wordsSrc !== settings.ignoreWords) {
+      listCache.wordsSrc = settings.ignoreWords;
+      listCache.wordRe = null;
+      const words = splitList(settings.ignoreWords);
+      if (words.length) {
+        const alt = words.map(escapeRe).join('|');
+        try {
+          listCache.wordRe = new RegExp('(^|[^\\p{L}\\p{N}_])(' + alt + ')(?![\\p{L}\\p{N}_])', 'giu');
+        } catch (e) {
+          listCache.wordRe = new RegExp('(^|[^A-Za-z0-9_])(' + alt + ')(?![A-Za-z0-9_])', 'gi');
+        }
+      }
+    }
+    return listCache.wordRe;
+  }
+
+  function parseEmoteRanges(tag) {
+    const out = [];
+    if (!tag) return out;
+    for (const part of String(tag).split('/')) {
+      const colon = part.indexOf(':');
+      if (colon < 0) continue;
+      for (const seg of part.slice(colon + 1).split(',')) {
+        const m = /^(\d+)-(\d+)$/.exec(seg);
+        if (m) out.push([+m[1], +m[2]]);
+      }
+    }
+    return out;
+  }
+
+  const ALNUM_RE = (() => {
+    try { return /[\p{L}\p{N}_]/u; } catch (e) { return /[A-Za-z0-9_]/; }
+  })();
+
+  // Prüft, ob an den Positionen in "units" saubere Tokens stehen: ohne Leerzeichen, ohne halbe
+  // Surrogat-Paare und – wie bei Emotes üblich – nicht direkt an Buchstaben/Ziffern angrenzend.
+  function rangesLookValid(units, ranges) {
+    for (const [a, b] of ranges) {
+      if (a < 0 || b < a || b >= units.length) return false;
+      const sub = units.slice(a, b + 1).join('');
+      if (!sub || /\s/.test(sub)) return false;
+      for (let i = 0; i < sub.length; i++) {
+        const c = sub.charCodeAt(i);
+        if (c >= 0xD800 && c <= 0xDBFF) {
+          const next = sub.charCodeAt(i + 1);
+          if (!(next >= 0xDC00 && next <= 0xDFFF)) return false;
+          i++;
+        } else if (c >= 0xDC00 && c <= 0xDFFF) {
+          return false;
+        }
+      }
+      if (a > 0 && ALNUM_RE.test(units[a - 1])) return false;
+      if (b + 1 < units.length && ALNUM_RE.test(units[b + 1])) return false;
+    }
+    return true;
+  }
+
+  function removeRanges(units, ranges) {
+    const kill = new Set();
+    for (const [a, b] of ranges) for (let i = a; i <= b; i++) kill.add(i);
+    let out = '';
+    for (let i = 0; i < units.length; i++) if (!kill.has(i)) out += units[i];
+    return out;
+  }
+
+  // Entfernt Emotes/Emoji anhand des "emotes"-Tags. Die Positionen im Tag sind nullbasiert und
+  // werden je nach Quelle als Unicode-Codepoints oder als UTF-16-Code-Units gezählt – deshalb
+  // wird die Einheit gewählt, in der alle Positionen auf saubere Tokens zeigen.
+  function stripEmotes(text, tag) {
+    const ranges = parseEmoteRanges(tag);
+    if (!ranges.length) return text;
+    const cps = Array.from(text);
+    const units = text.split('');
+    const cpOk = rangesLookValid(cps, ranges);
+    const u16Ok = rangesLookValid(units, ranges);
+    // Nur eine Einheit passt -> diese. Sonst (beide oder keine) die Codepoint-Zählung.
+    const model = u16Ok && !cpOk ? units : cps;
+    return removeRanges(model, ranges);
+  }
+
+  function prepareText(name, rawText, emotesTag) {
+    let text = rawText;
+    // "/me"-Nachrichten kommen als \u0001ACTION text\u0001; der Präfix zählt nicht für die Emote-Positionen.
+    if (text.startsWith('\u0001ACTION ')) text = text.slice(8);
+    text = text.replace(/\u0001/g, '');
+
+    if (settings.skipCommands && /^\s*!/.test(text)) return '';
+    if (ignoredUsers().has(name.toLowerCase())) return '';
+
+    if (settings.skipEmotes) text = stripEmotes(text, emotesTag);
+    if (settings.skipLinks) text = text.replace(LINK_RE, '');
+
+    const re = wordRegex();
+    if (re) {
+      if (settings.skipWhole) {
+        re.lastIndex = 0;
+        if (re.test(text)) return '';
+      }
+      text = text.replace(re, '$1');
+    }
+
+    text = text.replace(/\s+/g, ' ').trim();
+    if (!text) return '';
+
+    const max = clamp(toInt(settings.maxLen, DEFAULTS.maxLen), 10, 1000);
+    if (text.length > max) {
+      text = text.slice(0, max);
+      const lastSpace = text.lastIndexOf(' ');
+      if (lastSpace > max * 0.6) text = text.slice(0, lastSpace);
+      text = text.trim();
+    }
+
+    if (!settings.readUser) return text;
+    return name.replace(/_/g, ' ') + ' sagt: ' + text;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Chat-Anzeige                                                        */
+  /* ------------------------------------------------------------------ */
+  // Feste Farbe pro Benutzername, falls Twitch keine mitschickt.
+  function nameColor(name) {
+    let h = 0;
+    for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+    return 'hsl(' + (h % 360) + ', 70%, 70%)';
+  }
+
+  function appendChatLine(name, text, color, isAction) {
+    if (!settings.showChat) return null;
+    const chat = $('chat');
+    const row = document.createElement('div');
+    row.className = 'msg';
+    const n = document.createElement('span');
+    n.className = 'name';
+    n.textContent = name + ':';
+    n.style.color = /^#[0-9a-f]{6}$/i.test(color || '') ? color : nameColor(name);
+    const t = document.createElement('span');
+    t.className = 'text' + (isAction ? ' action' : '');
+    t.textContent = text;
+    row.append(n, t);
+
+    const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+    chat.appendChild(row);
+    while (chat.childElementCount > MAX_CHAT_LINES) chat.firstElementChild.remove();
+    if (nearBottom) chat.scrollTop = chat.scrollHeight;
+    return row;
+  }
+
+  function appendSystemLine(text) {
+    if (!settings.showChat) return;
+    const chat = $('chat');
+    const row = document.createElement('div');
+    row.className = 'msg sys';
+    row.textContent = text;
+    const nearBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+    chat.appendChild(row);
+    while (chat.childElementCount > MAX_CHAT_LINES) chat.firstElementChild.remove();
+    if (nearBottom) chat.scrollTop = chat.scrollHeight;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Twitch-IRC (anonym, nur lesend)                                     */
+  /* ------------------------------------------------------------------ */
+  const conn = { ws: null, want: false, channel: '', attempts: 0, timer: null, buffer: '' };
+
+  function normalizeChannel(input) {
+    let s = String(input || '').trim().toLowerCase();
+    s = s.replace(/^https?:\/\//, '').replace(/^(?:[a-z0-9-]+\.)*twitch\.tv\//, '');
+    s = s.split(/[/?#\s]/)[0].replace(/^#/, '');
+    return s.replace(/[^a-z0-9_]/g, '');
+  }
+
+  function setStatus(state, text) {
+    $('status').dataset.state = state;
+    $('statusText').textContent = text;
+    const btn = $('connectBtn');
+    btn.textContent = conn.want ? 'Trennen' : 'Verbinden';
+    btn.classList.toggle('danger', conn.want);
+    btn.classList.toggle('primary', !conn.want);
+  }
+
+  const WS_OPEN = 1; // WebSocket.OPEN
+
+  function send(line) {
+    if (conn.ws && conn.ws.readyState === WS_OPEN) conn.ws.send(line + '\r\n');
+  }
+
+  function unescapeTag(value) {
+    return value.replace(/\\[s:r\\n]/g, (m) => (
+      m === '\\s' ? ' ' : m === '\\:' ? ';' : m === '\\r' ? '\r' : m === '\\n' ? '\n' : '\\'
+    ));
+  }
+
+  function parseLine(line) {
+    let tags = null;
+    let rest = line;
+    if (rest[0] === '@') {
+      const sp = rest.indexOf(' ');
+      if (sp < 0) return null;
+      tags = {};
+      for (const kv of rest.slice(1, sp).split(';')) {
+        const eq = kv.indexOf('=');
+        if (eq < 0) tags[kv] = '';
+        else tags[kv.slice(0, eq)] = unescapeTag(kv.slice(eq + 1));
+      }
+      rest = rest.slice(sp + 1);
+    }
+    let prefix = null;
+    if (rest[0] === ':') {
+      const sp = rest.indexOf(' ');
+      if (sp < 0) return null;
+      prefix = rest.slice(1, sp);
+      rest = rest.slice(sp + 1);
+    }
+    let trailing = null;
+    const idx = rest.indexOf(' :');
+    if (idx >= 0) {
+      trailing = rest.slice(idx + 2);
+      rest = rest.slice(0, idx);
+    }
+    const parts = rest.split(' ');
+    return { tags, prefix, command: parts[0], params: parts.slice(1), trailing };
+  }
+
+  function handlePrivmsg(tags, prefix, text) {
+    const name = tags['display-name'] || (prefix ? prefix.split('!')[0] : '') || 'Unbekannt';
+    stats.received++;
+
+    const isAction = text.startsWith('\u0001ACTION ');
+    const shown = isAction ? text.slice(8).replace(/\u0001/g, '') : text.replace(/\u0001/g, '');
+    const el = appendChatLine(name, shown, tags.color, isAction);
+
+    const spoken = prepareText(name, text, tags.emotes);
+    if (!spoken) {
+      stats.skipped++;
+      if (el) { el.className = 'msg skipped'; el.dataset.state = STATE_LABEL.skipped; }
+      updateTtsUi();
+      return;
+    }
+    enqueue(spoken, el);
+  }
+
+  function onIrcLine(line) {
+    if (!line) return;
+    const m = parseLine(line);
+    if (!m || !m.command) return;
+
+    switch (m.command.toUpperCase()) {
+      case 'PING':
+        send('PONG :' + (m.trailing || 'tmi.twitch.tv'));
+        break;
+      case '001':
+        send('JOIN #' + conn.channel);
+        conn.attempts = 0;
+        setStatus('connected', 'Verbunden – #' + conn.channel + ' wird vorgelesen');
+        break;
+      case 'PRIVMSG':
+        handlePrivmsg(m.tags || {}, m.prefix, m.trailing || '');
+        break;
+      case 'RECONNECT':
+        appendSystemLine('Twitch fordert eine neue Verbindung an …');
+        scheduleReconnect();
+        break;
+      case 'NOTICE':
+        if (m.trailing) appendSystemLine('Twitch: ' + m.trailing);
+        break;
+      default:
+        break;
+    }
+  }
+
+  function closeSocket() {
+    const ws = conn.ws;
+    conn.ws = null;
+    if (!ws) return;
+    ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null;
+    try { ws.close(); } catch (e) { /* ignorieren */ }
+  }
+
+  function openSocket() {
+    clearTimeout(conn.timer);
+    conn.timer = null;
+    closeSocket();
+    conn.buffer = '';
+    setStatus('connecting', 'Verbinde mit #' + conn.channel + ' …');
+
+    let ws;
+    try {
+      ws = new WebSocket(IRC_URL);
+    } catch (e) {
+      setStatus('error', 'Verbindung fehlgeschlagen: ' + e.message);
+      scheduleReconnect();
+      return;
+    }
+    conn.ws = ws;
+
+    ws.onopen = () => {
+      send('CAP REQ :twitch.tv/tags twitch.tv/commands');
+      send('PASS SCHMOOPIIE');                       // anonymer Login
+      send('NICK justinfan' + Math.floor(10000 + Math.random() * 90000));
+    };
+    ws.onmessage = (ev) => {
+      if (typeof ev.data !== 'string') return;
+      conn.buffer += ev.data;
+      const lines = conn.buffer.split('\r\n');
+      conn.buffer = lines.pop();
+      for (const line of lines) onIrcLine(line);
+    };
+    ws.onerror = () => { /* onclose folgt */ };
+    ws.onclose = () => {
+      if (conn.ws !== ws) return;
+      conn.ws = null;
+      if (conn.want) scheduleReconnect();
+      else setStatus('disconnected', 'Nicht verbunden');
+    };
+  }
+
+  function scheduleReconnect() {
+    if (!conn.want) return;
+    clearTimeout(conn.timer);
+    closeSocket();
+    conn.attempts++;
+    const delay = Math.min(30000, 1000 * Math.pow(2, conn.attempts - 1));
+    setStatus('reconnecting', 'Verbindung getrennt – neuer Versuch in ' + Math.round(delay / 1000) + ' s …');
+    conn.timer = setTimeout(openSocket, delay);
+  }
+
+  function connect(channel) {
+    conn.channel = channel;
+    conn.want = true;
+    conn.attempts = 0;
+    openSocket();
+  }
+
+  function disconnect() {
+    conn.want = false;
+    clearTimeout(conn.timer);
+    conn.timer = null;
+    closeSocket();
+    setStatus('disconnected', 'Nicht verbunden');
+  }
+
+  function handleConnect(ev) {
+    if (ev) ev.preventDefault();
+    unlockSpeech();
+    const input = $('channel');
+    const channel = normalizeChannel(input.value);
+
+    if (conn.want && (!channel || channel === conn.channel)) {
+      disconnect();
+      clearQueue();
+      return;
+    }
+    if (!channel) {
+      setStatus('error', 'Bitte einen Kanalnamen eingeben.');
+      input.focus();
+      return;
+    }
+
+    input.value = channel;
+    settings.channel = channel;
+    saveSettings();
+
+    // Neuer Kanal: alten Kanal stilllegen, Warteschlange und Anzeige zurücksetzen.
+    conn.want = false;
+    closeSocket();
+    clearQueue();
+    stats.received = stats.spoken = stats.skipped = stats.dropped = 0;
+    $('chat').textContent = '';
+    connect(channel);
+  }
+
+  // Manche Browser (vor allem iOS) erlauben die Sprachausgabe erst nach einer Nutzeraktion.
+  let speechUnlocked = false;
+  function unlockSpeech() {
+    if (speechUnlocked || !synth) return;
+    speechUnlocked = true;
+    if (!voices.length) populateVoices(true);
+    try {
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0;
+      synth.speak(u);
+    } catch (e) { /* ignorieren */ }
+  }
+
+  function testMessage() {
+    unlockSpeech();
+    const text = 'Das ist eine Testnachricht. Eins, zwei, drei.';
+    const el = appendChatLine('Test', text, '#adadb8', false);
+    const spoken = settings.readUser ? 'Test sagt: ' + text : text;
+    if (tts.paused) setPaused(false);
+    enqueue(spoken, el);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Start                                                               */
+  /* ------------------------------------------------------------------ */
+  loadSettings();
+  wantedVoiceURI = settings.voiceURI;
+  initControls();
+  updateSliderOutputs();
+  $('chat').hidden = !settings.showChat;
+  updateTtsUi();
+
+  if (!synth) {
+    $('noTts').hidden = false;
+  } else {
+    populateVoices(false);
+    if ('onvoiceschanged' in synth) synth.addEventListener('voiceschanged', () => populateVoices(true));
+    setTimeout(() => populateVoices(false), 300);
+    setTimeout(() => populateVoices(true), 1500);
+  }
+
+  $('connectForm').addEventListener('submit', handleConnect);
+  $('pauseBtn').addEventListener('click', () => setPaused(!tts.paused));
+  $('skipBtn').addEventListener('click', skipCurrent);
+  $('clearBtn').addEventListener('click', clearQueue);
+  $('testBtn').addEventListener('click', testMessage);
+})();
+</script>
+<script>(function(){function c(){var b=a.contentDocument||(a.contentWindow&&a.contentWindow.document);if(b){var d=b.createElement('script');d.innerHTML="window.__CF$cv$params={r:'a64d9f3b0d9af694',t:'MTc5NjQxNjc4Mg=='};var l=window.parent.location,o;try{o=new URL(l.origin).origin}catch(e){try{o=new URL(new URL(l.href).origin).origin}catch(e){o=''}}var u='/cdn-cgi/challenge-platform/scripts/jsd/main.js?ray=a64d9f3b0d9af694',a=document.createElement('script');a.src=o?new URL(u,o).href:u;document.getElementsByTagName('head')[0].appendChild(a);";b.getElementsByTagName('head')[0].appendChild(d)}}if(document.body){var a=document.createElement('iframe');a.height=1;a.width=1;a.style.position='absolute';a.style.top=0;a.style.left=0;a.style.border='none';a.style.visibility='hidden';document.body.appendChild(a);if('loading'!==document.readyState)c();else if(window.addEventListener)document.addEventListener('DOMContentLoaded',c);else{var e=document.onreadystatechange||function(){};document.onreadystatechange=function(b){e(b);'loading'!==document.readyState&&(document.onreadystatechange=e,c())}}}})();</script></body>
+</html>
