@@ -5,6 +5,9 @@
 <title>K8O5 — INDEX</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#d9d8d3">
+<!-- SVG-Favicon: K/ Wortmarke (Datei favicon.svg + Inline-Daten-URI) -->
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2064%2064%22%3E%0A%20%20%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%228%22%20fill%3D%22%23d9d8d3%22%2F%3E%0A%20%20%3Cg%20fill%3D%22none%22%20stroke-width%3D%229%22%3E%0A%20%20%20%20%3Cpath%20d%3D%22M14%2013v38%22%20stroke%3D%22%230c0c0b%22%2F%3E%0A%20%20%20%20%3Cpath%20d%3D%22M18%2032%2033%2015%22%20stroke%3D%22%230c0c0b%22%2F%3E%0A%20%20%20%20%3Cpath%20d%3D%22M18%2032l17%2017%22%20stroke%3D%22%230c0c0b%22%2F%3E%0A%20%20%20%20%3Cpath%20d%3D%22M44%2051%2058%2013%22%20stroke%3D%22%23ff3d00%22%2F%3E%0A%20%20%3C%2Fg%3E%0A%3C%2Fsvg%3E">
 <style>
   :root{--bg:#d9d8d3;--ink:#0c0c0b;--mute:#6f6e68;--acc:#ff3d00;--glass:rgba(236,235,230,.72);--line:rgba(12,12,11,.14);
     --mono:ui-monospace,"JetBrains Mono","IBM Plex Mono",SFMono-Regular,Menlo,Consolas,monospace;
@@ -75,6 +78,18 @@
   #tip{position:fixed;left:0;top:0;pointer-events:none;padding:5px 10px;background:var(--ink);color:var(--bg);
     opacity:0;z-index:30;font-size:11px;white-space:nowrap;border-left:3px solid var(--acc);transition:opacity .15s}
   #tip.on{opacity:1}
+  #mini{position:fixed;left:0;top:0;pointer-events:none;z-index:15;opacity:0;visibility:hidden;
+    transition:opacity .22s var(--ease),visibility 0s .22s}
+  #mini.on{opacity:1;visibility:visible;transition:opacity .22s var(--ease),visibility 0s}
+  #mini .mi{width:min(362px,86vw);background:var(--glass);-webkit-backdrop-filter:blur(22px) saturate(1.15);
+    backdrop-filter:blur(22px) saturate(1.15);border:1px solid var(--ink);border-radius:2px;overflow:hidden;
+    transform:translateY(8px) scale(.965);transform-origin:0 100%;transition:transform .32s var(--ease)}
+  #mini.on .mi{transform:none}
+  #mini .mh{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--ink);color:var(--bg);
+    text-transform:uppercase;letter-spacing:.1em;font-size:10px}
+  #mini .mh i{width:7px;height:7px;background:var(--acc);display:block;flex:none}
+  #mini .mh span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #mini iframe{display:block;width:100%;height:240px;border:0;background:#fff}
   #msg{position:fixed;inset:0;display:grid;place-items:center;pointer-events:none;z-index:40;padding:20px}
   #msg div{background:var(--ink);color:var(--bg);padding:16px 24px;text-transform:uppercase;letter-spacing:.12em;
     border-left:4px solid var(--acc);max-width:90vw}
@@ -124,11 +139,13 @@
 
 <div id="ctl">
   <button id="home">Reset</button>
-  <button id="orbit">Orbit · an</button>
+  <button id="orbit">Orbit · aus</button>
   <button id="tgl">Liste</button>
   <span id="hint"><b>Ziehen</b> drehen · <b>Rechts</b> schieben · <b>Rad</b> zoom · <b>Klick</b> öffnen · Höhe = Größe</span>
 </div>
 <div id="tip"></div>
+<div id="mini"><div class="mi"><div class="mh"><i></i><span id="mtitle"></span></div>
+  <iframe id="mframe" src="about:blank" title="Mini-Vorschau" tabindex="-1"></iframe></div></div>
 <div id="msg"></div>
 
 <div id="viewer">
@@ -159,7 +176,8 @@ const BASE=(/^https?:$/.test(location.protocol)&&CONFIG.hosts.includes(location.
 /* ───────── Helfer ───────── */
 const $=id=>document.getElementById(id);
 const cv=$('gl'),listEl=$('list'),tip=$('tip'),msgEl=$('msg'),filterEl=$('filter'),
-      viewer=$('viewer'),frameEl=$('frame'),bar=$('bar'),curtain=$('curtain'),vload=$('vload');
+      viewer=$('viewer'),frameEl=$('frame'),bar=$('bar'),curtain=$('curtain'),vload=$('vload'),
+      mini=$('mini'),mframe=$('mframe'),mtitle=$('mtitle');
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const smooth=x=>x*x*(3-2*x);
 const fmt=s=>s<1024?s+' B':s<1048576?(s/1024).toFixed(1)+' KB':(s/1048576).toFixed(2)+' MB';
@@ -825,9 +843,8 @@ function closeViewer(){
 }
 $('vclose').onclick=e=>{e.preventDefault();closeViewer();};
 $('tgl').onclick=()=>document.body.classList.toggle('nolist');
-let orbitOn=!reduced;
+let orbitOn=false;
 $('orbit').onclick=()=>{orbitOn=!orbitOn;$('orbit').textContent='Orbit · '+(orbitOn?'an':'aus');};
-if(reduced)$('orbit').textContent='Orbit · aus';
 
 addEventListener('keydown',e=>{
   if(e.key==='Escape'){if(viewer.classList.contains('on'))closeViewer();else if(document.activeElement===filterEl)filterEl.blur();return;}
@@ -891,6 +908,35 @@ function pick(){
   return null;
 }
 
+/* ───────── Mini-Vorschau (Hover) ───────── */
+const pm={x:0,y:0};
+addEventListener('pointermove',e=>{pm.x=e.clientX;pm.y=e.clientY;},{passive:true});
+let miniIt=null,miniUrl='',miniT=0,miniBlankT=0;
+function updateMini(hv){
+  const mhv=dragging?null:hv;
+  if(mhv!==miniIt){
+    miniIt=mhv;miniT=performance.now();
+    mini.classList.remove('on');
+    clearTimeout(miniBlankT);
+    if(!miniIt){
+      miniBlankT=setTimeout(()=>{if(!miniIt&&miniUrl){miniUrl='';mframe.src='about:blank';}},900);
+    }else if(miniUrl&&miniUrl!==miniIt.url){
+      miniBlankT=setTimeout(()=>{if(miniUrl&&(!miniIt||miniUrl!==miniIt.url)){miniUrl='';mframe.src='about:blank';}},250);
+    }
+  }
+  if(miniIt&&performance.now()-miniT>500){
+    if(miniUrl!==miniIt.url){miniUrl=miniIt.url;mframe.src=miniIt.url;}
+    if(mtitle.textContent!==miniIt.path)mtitle.textContent=miniIt.path;
+    mini.classList.add('on');
+    const W=Math.min(362,innerWidth-16),H=268,g=16;
+    let x=pm.x+g;if(x+W>innerWidth-8)x=pm.x-g-W;
+    x=clamp(x,8,Math.max(8,innerWidth-W-8));
+    let y=pm.y-H-g;if(y<8)y=pm.y+g+30;
+    y=clamp(y,8,Math.max(8,innerHeight-H-8));
+    mini.style.transform=`translate3d(${x}px,${y}px,0)`;
+  }
+}
+
 /* ───────── Loop ───────── */
 const clock=new THREE.Clock();
 let hoverCv=null,lastHv=null,tipTxt='',ema=1/60,frames=0,lastPRCheck=0;
@@ -924,6 +970,7 @@ function tick(){
     cv.style.cursor='pointer';
   }else{tip.classList.remove('on');tipTxt='';if(!dragging)cv.style.cursor='grab';}
   if(hv!==lastHv){if(lastHv)lastHv.li.classList.remove('hv');if(hv&&hv===hoverCv)hv.li.classList.add('hv');lastHv=hv;}
+  updateMini(hv);
 
   const kk=1-Math.exp(-dt*11),ks=1-Math.exp(-dt*9),introT=t-t0;
   for(const it of items){
