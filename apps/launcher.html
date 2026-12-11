@@ -1,0 +1,1390 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>k8o5 launcher — launch a coin for the price of rent</title>
+<meta name="description" content="Create a plain SPL token in one locally signed atomic transaction. No launchpad, no 1%, no pump.fun. Total cost: rent + network.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23a3e635'/%3E%3Ctext x='16' y='21.5' font-family='Arial' font-size='13' font-weight='700' text-anchor='middle' fill='%23141414'%3Ek8%3C/text%3E%3C/svg%3E">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/geist/index.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/geist-mono/index.css">
+<style>
+:root{
+  --paper:#121212;--paper-2:#181818;--card:#1b1b1b;--track:#0c0c0c;
+  --ink:#efefef;--muted:#8d8d8d;--line:#282828;--line-lit:#3a3a3a;
+  --well:#242424;--well-2:#1e1e1e;
+  --head:#a3e635;--head-lit:#bef264;--on-fill:#121212;
+  --phos:#4ee39b;--phos-dim:#5f8a78;--gold:#e8a33f;--alert:#f04438;--blue:#7aa2f7;--purple:#c792ea;
+  --pop:0 24px 60px #000000bf;--lift:0 8px 24px #a3e6351a,0 8px 22px #0000008c;
+  --topbar-h:60px
+}
+*{box-sizing:border-box}
+html{color-scheme:dark;scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(1200px 520px at 18% -120px,#a3e6350d,transparent 70%),var(--paper);color:var(--ink);font-family:"Geist Variable","Geist",ui-sans-serif,system-ui,"Segoe UI",sans-serif;font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+a{color:inherit}
+button,input,textarea,select{font-family:inherit}
+.tnum{font-variant-numeric:tabular-nums}
+.mono{font-family:"Geist Mono Variable","Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+.grain{position:fixed;inset:0;z-index:80;pointer-events:none;opacity:.45;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 0.035 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E")}
+
+/* ---------- topbar ---------- */
+.topbar{position:sticky;top:0;z-index:40;width:100%;background:#181818e6;backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.topbar-in{margin:0 auto;width:100%;max-width:1200px;display:flex;align-items:center;gap:12px;padding:10px 20px;flex-wrap:wrap}
+.brand{display:flex;align-items:center;gap:9px;text-decoration:none;font-weight:800;letter-spacing:-.02em;font-size:15px;flex-shrink:0}
+.brand svg{display:block;transition:transform .15s}
+.brand:hover svg{transform:rotate(-4deg) scale(1.04)}
+.pills{display:flex;align-items:center;gap:2px;overflow-x:auto;border-radius:999px;background:var(--well);padding:3px;scrollbar-width:none;min-width:0}
+.pills::-webkit-scrollbar{display:none}
+.pills a{white-space:nowrap;border-radius:999px;padding:6px 13px;font-size:12.5px;font-weight:600;color:var(--muted);text-decoration:none;transition:color .15s,background .15s}
+.pills a:hover{color:var(--ink)}
+.pills a.on{background:var(--paper-2);color:var(--ink);box-shadow:0 1px 2px #00000024}
+.spacer{flex:1}
+.net-btn,.wallet-btn{display:flex;align-items:center;gap:7px;height:34px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--paper-2);color:var(--ink);font:600 12px/1 inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.net-btn:hover,.wallet-btn:hover{border-color:var(--line-lit);background:var(--well-2)}
+.net-btn .ndot{width:6px;height:6px;border-radius:99px;background:var(--phos)}
+.net-btn.dev .ndot{background:var(--gold)}
+.net-btn.err .ndot{background:var(--alert)}
+.wallet-btn{min-width:148px;justify-content:center}
+.wallet-btn .dot{width:7px;height:7px;border-radius:99px;background:var(--line)}
+.wallet-btn.live .dot{background:var(--phos);box-shadow:0 0 8px #4ee39b66}
+
+/* ---------- tape ---------- */
+.tape-wrap{overflow:hidden;border-bottom:1px solid var(--line);background:#00000033;mask-image:linear-gradient(90deg,transparent,#000 4%,#000 96%,transparent)}
+.tape-track{display:flex;width:max-content;animation:tape 46s linear infinite}
+.tape-wrap:hover .tape-track{animation-play-state:paused}
+@keyframes tape{to{transform:translateX(-50%)}}
+.tape-item{display:flex;align-items:center;gap:7px;padding:7px 14px;white-space:nowrap;font-size:11.5px;color:var(--muted)}
+.tape-item b{color:var(--ink);font-weight:600}
+.tape-item .z{width:10px;height:10px;border-radius:99px;background:var(--line);animation:blink 1.8s ease-in-out infinite}
+.tape-item .z.g{background:var(--head);animation:none;box-shadow:0 0 6px #a3e63566}
+@keyframes blink{50%{opacity:.35}}
+
+/* ---------- layout ---------- */
+.wrap{max-width:1200px;width:100%;margin:0 auto;padding:0 20px 48px;display:flex;flex-direction:column;min-height:calc(100vh - var(--topbar-h) - 36px)}
+.hero{padding:32px 0 22px;max-width:960px}
+.hero h1{margin:0 0 10px;font-size:clamp(28px,4.2vw,40px);line-height:1.08;letter-spacing:-.035em;font-weight:800}
+.hero h1 .lime{color:var(--head)}
+.hero p{margin:0;max-width:650px;color:var(--muted);font-size:14.5px}
+.hero .stats{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.stat{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:9px 13px;font-size:11.5px;color:var(--muted)}
+.stat b{display:block;color:var(--ink);font-size:15px;letter-spacing:-.01em;line-height:1.25}
+.stat b.lime{color:var(--head)}
+.cols{display:flex;flex-direction:column;gap:16px;align-items:flex-start;max-width:960px}
+@media(min-width:980px){.cols{flex-direction:row;align-items:flex-start}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;box-shadow:0 1px 2px #00000033,0 6px 24px #00000024}
+.form-card{flex:1;min-width:0;width:100%;padding:22px;display:flex;flex-direction:column}
+.sum-col{width:100%;flex-shrink:0}
+@media(min-width:980px){.sum-col{width:324px;position:sticky;top:calc(var(--topbar-h) + 18px)}}
+.sum-card{padding:20px;display:flex;flex-direction:column}
+.sec-title{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;letter-spacing:-.005em;margin-bottom:14px}
+.sec-title .k{font-size:10px;font-weight:800;color:var(--on-fill);background:var(--head);border-radius:4px;padding:1.5px 5px;letter-spacing:.02em}
+.sec-title .right{margin-left:auto;font-size:11px;font-weight:500;color:var(--muted)}
+
+/* ---------- form ---------- */
+.field label{display:block}
+.lbl{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px;font-size:10px;text-transform:uppercase;letter-spacing:.14em;color:var(--muted)}
+.lbl .cnt{font-variant-numeric:tabular-nums;color:#8d8d8d88;text-transform:none;letter-spacing:0}
+.inp{width:100%;border:1px solid var(--line);background:var(--paper);border-radius:8px;padding:8px 11px;font-size:12.5px;color:var(--ink);transition:border-color .15s,box-shadow .15s;outline:none}
+.inp::placeholder{color:#8d8d8d59}
+.inp:focus{border-color:var(--line-lit);box-shadow:0 0 0 2px #a3e6351a}
+.inp:disabled{opacity:.5}
+textarea.inp{resize:vertical;min-height:56px}
+.row{display:flex;gap:12px}
+.row .f2{flex:2;min-width:0}
+.row .f1{flex:1;min-width:0}
+@media(max-width:600px){.row.img-row{flex-direction:column}.img-btn{width:100% !important;height:140px !important}}
+.stack{display:flex;flex-direction:column;gap:12px}
+.divider{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}
+.divider.sm{margin-top:14px;padding-top:14px}
+
+.img-btn{position:relative;display:flex;height:142px;width:142px;flex-shrink:0;align-items:center;justify-content:center;overflow:hidden;border-radius:10px;border:1.5px dashed var(--line-lit);background:var(--paper-2);transition:border-color .15s,background .15s;cursor:pointer;padding:0}
+.img-btn:hover,.img-btn.drag{border-color:var(--head);background:#a3e6350a}
+.img-btn img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.img-btn .ph{display:flex;flex-direction:column;align-items:center;gap:7px;color:var(--muted);padding:10px;text-align:center}
+.img-btn:hover .ph,.img-btn.drag .ph{color:var(--head)}
+.img-btn .ph small{font-size:9.5px;text-transform:uppercase;letter-spacing:.12em;line-height:1.35}
+.img-btn .img-ov{position:absolute;inset:auto 6px 6px 6px;display:flex;justify-content:space-between;align-items:center;gap:4px;background:#000000b3;backdrop-filter:blur(6px);border-radius:6px;padding:3px 7px;font-size:10px;color:var(--ink);opacity:0;transition:opacity .15s}
+.img-btn:hover .img-ov{opacity:1}
+.img-side{flex:1;display:flex;flex-direction:column;justify-content:center;gap:10px;min-width:0}
+
+.seg-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.seg{display:flex;flex-shrink:0;align-items:center;gap:2px;border-radius:999px;background:var(--well);padding:3px}
+.seg button{height:26px;border:0;border-radius:999px;padding:0 12px;font:600 11.5px/1 inherit;background:transparent;color:var(--muted);cursor:pointer;transition:all .15s;flex-shrink:0}
+.seg button:hover{color:var(--ink)}
+.seg button.on{background:var(--paper-2);color:var(--ink);box-shadow:0 1px 2px #00000024}
+.suffix{display:inline-flex;align-items:center;height:32px;border:1px solid var(--line);border-radius:999px;background:var(--paper);padding:0 12px 0 4px;gap:6px;transition:border-color .15s}
+.suffix:focus-within{border-color:var(--line-lit)}
+.suffix input{width:108px;height:24px;border:0;border-radius:999px;padding:0 6px;font:600 12px/1 inherit;background:transparent;color:var(--ink);text-align:right;outline:none}
+.suffix input::-webkit-outer-spin-button,.suffix input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+
+.err{min-height:18px;margin-top:8px;font-size:11.5px;line-height:1.45;color:var(--alert)}
+.err.ok{color:var(--phos)}
+
+.toggle-list{display:flex;flex-direction:column;gap:10px}
+.meta-toggle{display:flex;gap:10px;align-items:flex-start;cursor:pointer;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--paper-2);transition:border-color .15s,background .15s}
+.meta-toggle:hover{border-color:var(--line-lit)}
+.meta-toggle.on{border-color:#a3e63544;background:#a3e63506}
+.meta-toggle input{margin-top:2px;width:15px;height:15px;flex-shrink:0;accent-color:var(--head);cursor:pointer}
+.meta-toggle b{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700}
+.meta-toggle .tag{font-size:9.5px;font-weight:700;padding:1.5px 6px;border-radius:999px;background:var(--well);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.meta-toggle .tag.good{background:#4ee39b1f;color:var(--phos)}
+.meta-toggle small{display:block;font-size:11px;color:var(--muted);line-height:1.45;margin-top:2px}
+
+.adv-btn{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;color:var(--muted);font-size:11.5px;font-weight:600;cursor:pointer;transition:color .15s}
+.adv-btn:hover{color:var(--ink)}
+.adv-box{margin-top:10px;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--paper-2);display:none;flex-direction:column;gap:12px}
+.adv-box.open{display:flex}
+.vanity-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.vbtn{height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--line);background:var(--well-2);color:var(--ink);font:600 11.5px/1 inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.vbtn:hover:not(:disabled){border-color:var(--head);color:var(--head)}
+.vbtn:disabled{opacity:.45;cursor:not-allowed}
+.vanity-pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;padding:4px 9px;border-radius:999px;background:#4ee39b14;border:1px solid #4ee39b40;color:var(--phos)}
+
+/* ---------- how it works ---------- */
+.how3{display:grid;grid-template-columns:1fr;gap:10px}
+@media(min-width:720px){.how3{grid-template-columns:repeat(3,1fr)}}
+.how3 .step{border:1px solid var(--line);border-radius:10px;background:var(--paper-2);padding:12px}
+.how3 .n{font-size:10px;font-weight:800;letter-spacing:.14em;color:var(--head);text-transform:uppercase}
+.how3 h4{margin:6px 0 4px;font-size:12.5px;font-weight:700;letter-spacing:-.01em}
+.how3 p{margin:0;font-size:11px;line-height:1.55;color:var(--muted)}
+
+/* ---------- summary & preview ---------- */
+.sum-tabs{display:flex;gap:3px;border-radius:999px;background:var(--well);padding:3px;margin-bottom:14px}
+.sum-tabs button{flex:1;height:26px;border:0;border-radius:999px;background:transparent;color:var(--muted);font:600 11.5px/1 inherit;cursor:pointer;transition:all .15s}
+.sum-tabs button.on{background:var(--paper-2);color:var(--ink);box-shadow:0 1px 2px #00000024}
+
+.sum-card dl{margin:0;display:flex;flex-direction:column;gap:8px;font-size:11.5px}
+.sum-card .kv{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.sum-card dt{color:var(--muted);flex-shrink:0}
+.sum-card dd{margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-weight:600;color:var(--ink)}
+dd.good{color:var(--phos) !important}
+dd.warn{color:var(--gold) !important}
+
+.preview-card{border:1px solid var(--line);border-radius:12px;background:var(--paper-2);padding:14px;display:flex;flex-direction:column;gap:12px}
+.pv-top{display:flex;gap:11px;align-items:center}
+.pv-ava{width:48px;height:48px;border-radius:10px;background:var(--well);border:1px solid var(--line);overflow:hidden;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;color:var(--muted);flex-shrink:0}
+.pv-ava img{width:100%;height:100%;object-fit:cover}
+.pv-id{min-width:0;flex:1}
+.pv-id b{display:block;font-size:14px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-id span{display:block;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pv-desc{font-size:11.5px;color:var(--muted);line-height:1.45;word-break:break-word;max-height:54px;overflow:hidden}
+.pv-badges{display:flex;flex-wrap:wrap;gap:5px}
+.pv-b{font-size:10px;font-weight:600;padding:2.5px 7px;border-radius:999px;background:var(--well);color:var(--muted)}
+.pv-b.ok{background:#4ee39b18;color:var(--phos)}
+.pv-b.warn{background:#e8a33f1a;color:var(--gold)}
+
+.costbox{margin-top:12px;border-top:1px solid var(--line);padding-top:12px}
+.costbox .lbl2{display:flex;justify-content:space-between;font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px}
+.feebar{display:flex;height:8px;width:100%;overflow:hidden;border-radius:99px;background:var(--track)}
+.feebar i{display:block;height:100%;transition:width .25s ease}
+.legend{display:flex;flex-direction:column;gap:5px;margin-top:10px;font-size:11px}
+.legend .li{display:flex;align-items:center;gap:7px;color:var(--muted)}
+.legend .li i{width:8px;height:8px;border-radius:2px;flex-shrink:0}
+.legend .li b{margin-left:auto;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums}
+.total-line{display:flex;justify-content:space-between;align-items:baseline;margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.total-line b{font-size:16px;color:var(--head);letter-spacing:-.01em}
+.usd-est{text-align:right;font-size:10.5px;color:var(--muted);margin-top:2px}
+
+.act-row{display:flex;gap:8px;margin-top:14px}
+.sim-btn{height:44px;padding:0 13px;border:1px solid var(--line);border-radius:10px;background:var(--paper-2);color:var(--ink);font:600 12px/1 inherit;cursor:pointer;transition:border-color .15s,background .15s;flex-shrink:0}
+.sim-btn:hover:not(:disabled){border-color:var(--line-lit);background:var(--well-2)}
+.sim-btn:disabled{opacity:.4;cursor:not-allowed}
+.launch-btn{flex:1;height:44px;border:0;border-radius:10px;background:var(--head);color:var(--on-fill);font:800 14px/1 inherit;letter-spacing:.01em;cursor:pointer;transition:background .15s,transform .05s;box-shadow:var(--lift)}
+.launch-btn:hover:not(:disabled){background:var(--head-lit)}
+.launch-btn:active:not(:disabled){transform:translateY(1px)}
+.launch-btn:disabled{opacity:.4;cursor:not-allowed;box-shadow:none}
+.sim-out{margin-top:10px;padding:8px 10px;border-radius:8px;font-size:11px;line-height:1.45;display:none}
+.sim-out.ok{display:block;background:#4ee39b12;border:1px solid #4ee39b40;color:var(--phos)}
+.sim-out.fail{display:block;background:#f0443814;border:1px solid #f0443844;color:var(--alert)}
+.sub-note{margin-top:10px;font-size:10.5px;line-height:1.5;color:var(--muted);text-align:center}
+
+/* ---------- steps / table / my ---------- */
+.block{max-width:960px;margin-top:34px}
+.block h2{font-size:17px;font-weight:800;letter-spacing:-.02em;margin:0 0 4px}
+.block .sub{color:var(--muted);font-size:13px;margin:0 0 14px;max-width:640px}
+.tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.tbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.tbl th{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--muted);text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--paper-2)}
+.tbl td{padding:10px 14px;border-bottom:1px solid var(--line);color:var(--muted);vertical-align:top}
+.tbl tr:last-child td{border-bottom:0}
+.tbl td:first-child{color:var(--ink);font-weight:600;white-space:nowrap}
+.tbl td b{color:var(--ink);font-weight:600}
+.tbl .lime{color:var(--head)}
+
+.my-row{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:10px 14px;margin-bottom:8px;transition:border-color .15s}
+.my-row:hover{border-color:var(--line-lit)}
+.my-row .sym{width:36px;height:36px;border-radius:9px;background:var(--well);display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:800;flex-shrink:0;overflow:hidden}
+.my-row .sym img{width:100%;height:100%;object-fit:cover}
+.my-row .l{min-width:0;flex:1}
+.my-row .l b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.my-row .l span{display:block;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.my-row .r{display:flex;align-items:center;gap:10px;font-size:11px;color:var(--muted);flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.my-row .r a,.my-row .r button{color:var(--muted);text-decoration:none;background:none;border:0;padding:0;font:inherit;cursor:pointer}
+.my-row .r a:hover,.my-row .r button:hover{color:var(--head)}
+.empty{border:1px dashed var(--line);border-radius:12px;padding:24px;text-align:center;color:var(--muted);font-size:12.5px}
+
+/* ---------- footer ---------- */
+footer{margin-top:auto;border-top:1px solid var(--line);background:var(--paper-2)}
+.foot-in{max-width:1200px;margin:0 auto;padding:26px 20px;display:flex;flex-wrap:wrap;gap:18px;align-items:flex-start;justify-content:space-between}
+.foot-in .tag{font-size:13px;font-weight:700;letter-spacing:-.01em}
+.foot-in .tag span{color:var(--muted);font-weight:400}
+.foot-nav{display:flex;gap:18px;flex-wrap:wrap}
+.foot-nav a{font-size:12px;color:var(--muted);text-decoration:none}
+.foot-nav a:hover{color:var(--ink)}
+.foot-fine{width:100%;font-size:10.5px;color:#8d8d8d99}
+
+/* ---------- modal ---------- */
+.modal-bg{position:fixed;inset:0;z-index:60;background:#000000b3;backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:20px}
+.modal-bg.open{display:flex}
+.modal{width:100%;max-width:440px;background:var(--card);border:1px solid var(--line-lit);border-radius:16px;padding:22px;box-shadow:var(--pop)}
+.modal h3{margin:0 0 12px;font-size:15px;font-weight:800;letter-spacing:-.01em}
+.modal .mrow{display:flex;flex-direction:column;gap:8px}
+.mbtn{height:38px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--paper-2);color:var(--ink);font:600 12.5px/1 inherit;cursor:pointer;transition:border-color .15s,background .15s}
+.mbtn:hover:not(:disabled){border-color:var(--line-lit);background:var(--well-2)}
+.mbtn:disabled{opacity:.5;cursor:not-allowed}
+.mbtn.primary{background:var(--head);color:var(--on-fill);border-color:var(--head);font-weight:800}
+.mbtn.primary:hover:not(:disabled){background:var(--head-lit)}
+.modal .fine{font-size:11px;color:var(--muted);line-height:1.5;margin-top:10px}
+.modal .addrbox{display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--paper);font-size:11.5px}
+.modal .addrbox b{flex:1;font-weight:600;word-break:break-all;font-family:"Geist Mono Variable",ui-monospace,monospace;font-size:11px}
+.ok-ico{width:44px;height:44px;border-radius:99px;background:#a3e6351f;display:flex;align-items:center;justify-content:center;margin-bottom:12px}
+.link-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.link-row a{font-size:11.5px;font-weight:600;color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:7px 12px;text-decoration:none;transition:border-color .15s,color .15s}
+.link-row a:hover{border-color:var(--head);color:var(--head)}
+@media(max-width:640px){.hero{padding-top:22px}.form-card,.sum-card{padding:16px}}
+</style>
+</head>
+<body>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="topbar-in">
+    <a class="brand" href="../index.html" aria-label="k8o5 home">
+      <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#a3e635"/><text x="16" y="21.5" font-family="Arial, sans-serif" font-size="12.5" font-weight="700" text-anchor="middle" fill="#141414">k8</text></svg>
+      <b>k8o5</b>
+    </a>
+    <nav class="pills" aria-label="pages">
+      <a href="terminal.html">Terminal</a>
+      <a href="4.6slop.html" class="on">Launch a coin</a>
+      <a href="#how">How it works</a>
+      <a href="#compare">Cost</a>
+      <a href="#mine">Launches</a>
+      <a href="https://github.com/k8o5" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="spacer"></div>
+    <button class="net-btn" id="netBtn" type="button" title="Switch Solana network / RPC"><span class="ndot"></span><span id="netBtnTxt">Mainnet</span></button>
+    <button class="wallet-btn" id="walletBtn" type="button"><span class="dot"></span><span id="walletBtnTxt">Connect wallet</span></button>
+  </div>
+</header>
+
+<div class="tape-wrap" aria-hidden="true"><div class="tape-track" id="tape"></div></div>
+
+<div class="wrap">
+  <div class="hero">
+    <h1>Launch a coin for the <span class="lime">price of rent.</span></h1>
+    <p>One locally signed atomic transaction creates the mint, opens your token account, writes on-chain metadata, mints 100% of the supply to your wallet, and optionally revokes mint authority. No launchpad, no bonding curve, no 1% tax.</p>
+    <div class="stats">
+      <div class="stat"><b class="lime tnum" id="statTotal">≈ 0.0179</b>SOL total, one tx</div>
+      <div class="stat"><b class="tnum">0 SOL</b>platform fee</div>
+      <div class="stat"><b class="tnum">0%</b>trade tax</div>
+      <div class="stat"><b class="tnum">100%</b>supply to your wallet</div>
+      <div class="stat"><b class="tnum" id="statSec">Revoked</b>mint &amp; freeze auth</div>
+    </div>
+  </div>
+
+  <div class="cols">
+    <section class="card form-card" aria-label="launch form">
+      <div class="sec-title"><span class="k">01</span> Launch a coin <span class="right">Drop or paste image · 100% client-side</span></div>
+      <div class="stack">
+        <div class="row img-row">
+          <button class="img-btn" id="imgBtn" type="button" title="Click, drag & drop, or Ctrl+V to paste image">
+            <span class="ph" id="imgPh">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.8" cy="8.8" r="1.7"/><path d="m21 15.5-4.5-4.5L6 21.5"/></svg>
+              <small>Add image<br>drop or paste</small>
+            </span>
+            <input type="file" id="imgFile" accept="image/*" hidden>
+          </button>
+          <div class="img-side">
+            <div class="row">
+              <div class="f2 field">
+                <label class="lbl" for="fName"><span>Name</span><span class="cnt tnum" id="cName">0/32</span></label>
+                <input class="inp" id="fName" maxlength="32" placeholder="Token name" autocomplete="off">
+              </div>
+              <div class="f1 field">
+                <label class="lbl" for="fSym"><span>Ticker</span><span class="cnt tnum" id="cSym">0/10</span></label>
+                <input class="inp" id="fSym" maxlength="10" placeholder="SYMBOL" autocomplete="off" style="text-transform:uppercase">
+              </div>
+            </div>
+            <div class="field">
+              <label class="lbl" for="fDesc"><span>Description</span><span class="cnt tnum" id="cDesc">0/500</span></label>
+              <textarea class="inp" id="fDesc" maxlength="500" rows="2" placeholder="What is this coin about?"></textarea>
+            </div>
+            <div class="row">
+              <div class="f1 field">
+                <label class="lbl" for="fX"><span>X / Twitter</span><span class="cnt tnum" id="cX">0/120</span></label>
+                <input class="inp" id="fX" maxlength="120" placeholder="x.com/..." autocomplete="off">
+              </div>
+              <div class="f1 field">
+                <label class="lbl" for="fWeb"><span>Website</span><span class="cnt tnum" id="cWeb">0/120</span></label>
+                <input class="inp" id="fWeb" maxlength="120" placeholder="https://..." autocomplete="off">
+              </div>
+              <div class="f1 field">
+                <label class="lbl" for="fTg"><span>Telegram</span><span class="cnt tnum" id="cTg">0/120</span></label>
+                <input class="inp" id="fTg" maxlength="120" placeholder="t.me/..." autocomplete="off">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider sm">
+          <div class="lbl" style="margin-bottom:9px">
+            <span>Total supply &amp; decimals</span>
+            <span class="cnt" style="letter-spacing:0;text-transform:none">exact BigInt u64 · no fee attached</span>
+          </div>
+          <div class="seg-row">
+            <div class="seg" id="supSeg" role="group" aria-label="supply presets">
+              <button type="button" data-sup="100000000">100M</button>
+              <button type="button" data-sup="1000000000" class="on">1B</button>
+              <button type="button" data-sup="10000000000">10B</button>
+              <button type="button" data-sup="50000000000">50B</button>
+            </div>
+            <span class="suffix"><input id="fSupply" class="tnum" type="text" inputmode="numeric" value="1000000000" aria-label="custom supply"><span style="font-size:11px;color:var(--muted)">tokens</span></span>
+            <div class="seg" id="decSeg" role="group" aria-label="decimals" title="Token decimals">
+              <button type="button" data-dec="6">6d</button>
+              <button type="button" data-dec="8" class="on">8d</button>
+              <button type="button" data-dec="9">9d</button>
+            </div>
+          </div>
+          <p class="err" id="errBox"></p>
+        </div>
+
+        <div class="divider sm toggle-list">
+          <label class="meta-toggle on" id="lblRevoke" for="fRevoke">
+            <input type="checkbox" id="fRevoke" checked>
+            <span>
+              <b>Revoke mint authority <span class="tag good">0 SOL · Safe</span></b>
+              <small>Appends <span class="mono">SetAuthority(None)</span> in the same atomic transaction after minting your supply. Scanners (RugCheck, DexScreener, Photon) show fixed supply &amp; freeze disabled.</small>
+            </span>
+          </label>
+          <label class="meta-toggle on" id="lblMeta" for="fMeta">
+            <input type="checkbox" id="fMeta" checked>
+            <span>
+              <b>On-chain Metaplex metadata <span class="tag tnum" id="metaCost">≈ 0.0147 SOL</span></b>
+              <small>Writes a Metaplex metadata account so wallets, Solscan &amp; DexScreener display your name, ticker, image and links. Cost is Solana rent + Metaplex's 0.01 SOL protocol fee (not ours).</small>
+            </span>
+          </label>
+          <label class="meta-toggle" id="lblImm" for="fImm">
+            <input type="checkbox" id="fImm">
+            <span>
+              <b>Lock metadata (immutable) <span class="tag">0 SOL</span></b>
+              <small>Prevents anyone — including you — from ever changing the token name, ticker, or image URL after launch.</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="divider sm">
+          <button class="adv-btn" id="advBtn" type="button">⚙ Advanced: Vanity mint address &amp; IPFS / Priority fee ▾</button>
+          <div class="adv-box" id="advBox">
+            <div>
+              <p class="lbl" style="margin-bottom:6px"><span>Vanity mint address (local browser grinder)</span><span class="cnt" id="vanityStat">random keypair</span></p>
+              <div class="vanity-row">
+                <input class="inp mono" id="fVanPrefix" maxlength="4" placeholder="prefix (e.g. k8)" style="width:130px">
+                <input class="inp mono" id="fVanSuffix" maxlength="4" placeholder="suffix (e.g. sol)" style="width:130px">
+                <label style="display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--muted);cursor:pointer"><input type="checkbox" id="fVanCase"> case-sensitive</label>
+                <button class="vbtn" id="vanGo" type="button">Grind</button>
+                <button class="vbtn" id="vanClr" type="button" hidden>Clear</button>
+              </div>
+              <div id="vanResult" style="margin-top:7px"></div>
+            </div>
+            <div class="row">
+              <div class="f1 field">
+                <label class="lbl" for="fPrio"><span>Priority fee (SOL)</span></label>
+                <input class="inp mono tnum" id="fPrio" type="number" min="0" max="0.05" step="0.00005" value="0.0001">
+              </div>
+              <div class="f2 field">
+                <label class="lbl" for="fPinata"><span>Pinata JWT (optional custom IPFS)</span></label>
+                <input class="inp mono" id="fPinata" type="password" placeholder="Leave blank for free public IPFS">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="divider sm" id="how">
+          <p class="lbl" style="margin-bottom:9px"><span>How it works</span></p>
+          <div class="how3">
+            <div class="step"><div class="n">01 · Atomic tx</div><h4>All or nothing</h4><p>One transaction creates the mint (82 B), initializes it (no freeze authority), opens your ATA (165 B), optionally writes Metaplex metadata (607 B), mints 100% of supply, and revokes mint authority. If any step fails, zero SOL is spent.</p></div>
+            <div class="step"><div class="n">02 · Pure SPL</div><h4>No program in the middle</h4><p>No bonding curve, no launchpad fee, no custom tax hook. Name, image and social links are pinned to IPFS and linked from the mint's metadata PDA.</p></div>
+            <div class="step"><div class="n">03 · Tradeable</div><h4>Add liquidity anytime</h4><p>Your tokens are immediately transferable in any wallet. Open a Raydium CPMM/CLMM or Meteora pool whenever you're ready to trade — nothing to graduate.</p></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="sum-col">
+      <div class="card sum-card">
+        <div class="sum-tabs" role="tablist">
+          <button type="button" id="tabSpec" class="on">02 · Summary</button>
+          <button type="button" id="tabPrev">Live Preview</button>
+        </div>
+
+        <div id="paneSpec">
+          <dl>
+            <div class="kv"><dt>Owner</dt><dd id="sOwner">— connect wallet</dd></div>
+            <div class="kv"><dt>Supply</dt><dd id="sSupply" class="tnum">1,000,000,000</dd></div>
+            <div class="kv"><dt>Decimals</dt><dd id="sDec" class="tnum">8</dd></div>
+            <div class="kv"><dt>Mint authority</dt><dd id="sMintAuth" class="good">revoked at launch</dd></div>
+            <div class="kv"><dt>Freeze authority</dt><dd class="good">none</dd></div>
+            <div class="kv"><dt>Metadata</dt><dd id="sMeta">IPFS + on-chain</dd></div>
+            <div class="kv"><dt>Mint address</dt><dd id="sMintAddr" class="mono">ephemeral random</dd></div>
+          </dl>
+        </div>
+
+        <div id="panePrev" hidden>
+          <div class="preview-card">
+            <div class="pv-top">
+              <div class="pv-ava" id="pvAva">?</div>
+              <div class="pv-id">
+                <b id="pvName">Token Name</b>
+                <span id="pvSym">$SYMBOL · 1,000,000,000</span>
+              </div>
+            </div>
+            <div class="pv-desc" id="pvDesc">Token description will appear in wallets &amp; explorers once launched.</div>
+            <div class="pv-badges" id="pvBadges"></div>
+          </div>
+        </div>
+
+        <div class="costbox">
+          <p class="lbl2"><span>Where the SOL goes</span><span id="usdPerSol"></span></p>
+          <div class="feebar" role="img" aria-label="cost breakdown">
+            <i id="bMint" style="background:var(--gold);width:8%"></i>
+            <i id="bAta" style="background:var(--phos);width:11%"></i>
+            <i id="bMeta" style="background:var(--blue);width:26%"></i>
+            <i id="bFee" style="background:var(--purple);width:53%"></i>
+            <i id="bNet" style="background:#555;width:2%"></i>
+            <i style="background:var(--head);width:5px;flex-shrink:0"></i>
+          </div>
+          <div class="legend">
+            <div class="li"><i style="background:var(--gold)"></i>Mint rent (refundable)<b class="tnum" id="lMint">0.00146 SOL</b></div>
+            <div class="li"><i style="background:var(--phos)"></i>Token account rent (refundable)<b class="tnum" id="lAta">0.00204 SOL</b></div>
+            <div class="li" id="liMeta"><i style="background:var(--blue)"></i>Metadata account rent<b class="tnum" id="lMeta">0.00562 SOL</b></div>
+            <div class="li" id="liFee"><i style="background:var(--purple)"></i>Metaplex creation fee<b class="tnum" id="lFee">0.01000 SOL</b></div>
+            <div class="li"><i style="background:#555"></i>Network + priority<b class="tnum" id="lNet">0.000105 SOL</b></div>
+            <div class="li"><i style="background:var(--head)"></i>Platform fee<b style="color:var(--head)">0%</b></div>
+          </div>
+          <div class="total-line"><span>Total, one transaction</span><b class="tnum" id="sTotal">≈ 0.0192 SOL</b></div>
+          <div class="usd-est tnum" id="sUsd"></div>
+        </div>
+
+        <div class="act-row">
+          <button class="sim-btn" id="simBtn" type="button" disabled title="Dry-run the transaction on-chain without spending SOL">Simulate</button>
+          <button class="launch-btn" id="launchBtn" type="button" disabled>Launch</button>
+        </div>
+        <div class="sim-out" id="simOut"></div>
+        <p class="sub-note">Signed in your browser — keys never leave this page. Live on-chain immediately.</p>
+      </div>
+    </aside>
+  </div>
+
+  <section class="block" id="compare">
+    <h2>Why it costs less</h2>
+    <p class="sub">A launchpad launch pays for the launchpad. Here the only accounts created are yours, and account rent is refundable if you ever close them.</p>
+    <div class="tbl-wrap">
+      <table class="tbl">
+        <tr><th></th><th>pump.fun style launch</th><th>k8o5 launcher</th></tr>
+        <tr><td>Creation cost</td><td>≈ 0.02 SOL + 1% of first buy</td><td><b class="lime" id="cmpCost">≈ 0.0192 SOL</b> — <span id="cmpWhy">rents + 0.01 SOL Metaplex fee + priority</span></td></tr>
+        <tr><td>Trade fee</td><td>1% on bonding curve, 0.25% after</td><td><b>0%</b> — only the DEX pool fee you choose later</td></tr>
+        <tr><td>Security</td><td>locked inside launchpad program</td><td><b class="lime">Plain SPL</b> — mint &amp; freeze revoked atomically</td></tr>
+        <tr><td>Supply</td><td>distributed through curve</td><td><b>100% minted to your wallet</b> in the same tx</td></tr>
+      </table>
+    </div>
+  </section>
+
+  <section class="block" id="mine">
+    <h2>Your launches</h2>
+    <p class="sub">Stored in this browser (shared with the terminal's "My coins").</p>
+    <div id="myList"></div>
+  </section>
+</div>
+
+<footer>
+  <div class="foot-in">
+    <div class="tag">k8o5 <span>— launch a coin for the price of rent.</span></div>
+    <nav class="foot-nav">
+      <a href="terminal.html">Terminal</a>
+      <a href="4.6slop.html">Launcher</a>
+      <a href="#how">How it works</a>
+      <a href="https://github.com/k8o5" target="_blank" rel="noopener">GitHub</a>
+    </nav>
+    <div class="foot-fine">Non-custodial. Zero-dependency Ed25519 + Solana binary transaction builder. Signed locally on Solana. © 2026 k8o5</div>
+  </div>
+</footer>
+
+<!-- network modal -->
+<div class="modal-bg" id="netModal">
+  <div class="modal">
+    <h3>Network &amp; RPC</h3>
+    <div class="mrow">
+      <button class="mbtn" data-rpc-preset="mainnet-pn" type="button">Mainnet — PublicNode</button>
+      <button class="mbtn" data-rpc-preset="mainnet-sol" type="button">Mainnet — Solana Foundation</button>
+      <button class="mbtn" data-rpc-preset="devnet" type="button">Devnet — Free Testing (faucet airdrop)</button>
+      <div class="divider sm" style="margin-top:6px;padding-top:12px">
+        <label class="lbl" for="customRpcInp"><span>Custom RPC URL (Helius / QuickNode / Alchemy)</span></label>
+        <div style="display:flex;gap:8px">
+          <input class="inp mono" id="customRpcInp" placeholder="https://mainnet.helius-rpc.com/?api-key=...">
+          <button class="mbtn primary" id="customRpcSave" type="button" style="flex-shrink:0">Use</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- wallet modal -->
+<div class="modal-bg" id="walletModal">
+  <div class="modal">
+    <h3 id="wmTitle">Connect a wallet</h3>
+    <div class="mrow" id="wmBody"></div>
+  </div>
+</div>
+
+<!-- success modal -->
+<div class="modal-bg" id="okModal">
+  <div class="modal">
+    <div class="ok-ico"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#a3e635" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg></div>
+    <h3 id="okTitle">Live on-chain</h3>
+    <p style="margin:0 0 10px;font-size:12px;color:var(--muted)" id="okSub">Your token is created and the full supply is in your wallet.</p>
+    <div class="addrbox"><b id="okMint"></b><button class="mbtn" id="okCopy" type="button" style="height:28px;padding:0 10px;flex-shrink:0">copy</button></div>
+    <div class="link-row" id="okLinks"></div>
+    <button class="mbtn primary" id="okClose" type="button" style="margin-top:14px;width:100%">Launch another</button>
+  </div>
+</div>
+
+<script>
+/* ================= utils ================= */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const B58A = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+const b58enc = b => { let n = 0n; for (const x of b) n = n * 256n + BigInt(x); let s = ''; while (n > 0n) { s = B58A[Number(n % 58n)] + s; n /= 58n; } for (const x of b) { if (x) break; s = '1' + s; } return s; };
+const b58dec = s => { let n = 0n; for (const c of s) { const i = B58A.indexOf(c); if (i < 0) throw new Error('invalid base58 character: ' + c); n = n * 58n + BigInt(i); } const out = []; while (n > 0n) { out.unshift(Number(n % 256n)); n /= 256n; } for (const c of s) { if (c !== '1') break; out.unshift(0); } return new Uint8Array(out); };
+const cat = (...parts) => { const a = parts.map(p => p instanceof Uint8Array ? p : Uint8Array.from(p)); const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const b64 = b => { let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const sha256 = b => crypto.subtle.digest('SHA-256', b).then(x => new Uint8Array(x));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const short = a => a ? a.slice(0, 4) + '…' + a.slice(-4) : '—';
+const fmt = (n, d = 4) => n == null ? '—' : Number(n).toLocaleString('en-US', {maximumFractionDigits: d});
+const fmtSol = n => n == null ? '—' : (n < 0.01 ? n.toFixed(6) : n.toFixed(5)) + ' SOL';
+const ago = t => { const s = (Date.now() - t) / 1000; if (s < 90) return 'just now'; if (s < 3600) return Math.round(s / 60) + 'm ago'; if (s < 86400) return Math.round(s / 3600) + 'h ago'; return Math.round(s / 86400) + 'd ago'; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const U64_MAX = 18446744073709551615n;
+
+/* Exact decimal-string to BigInt base units (zero IEEE-754 float precision loss) */
+function parseTokenUnits(str, decimals) {
+  const s = String(str ?? '').replace(/,/g, '').trim();
+  if (!/^\d+(\.\d+)?$/.test(s)) return {ok: false, why: 'enter a valid positive number'};
+  const [whole, frac = ''] = s.split('.');
+  if (frac.length > decimals) return {ok: false, why: `too many decimal places for ${decimals} decimals`};
+  const units = BigInt(whole) * (10n ** BigInt(decimals)) + BigInt(frac.padEnd(decimals, '0') || '0');
+  if (units < 1n) return {ok: false, why: 'supply must be at least 1 base unit'};
+  if (units > U64_MAX) {
+    const maxTok = (U64_MAX / (10n ** BigInt(decimals))).toLocaleString('en-US');
+    return {ok: false, why: `supply exceeds SPL u64 limit for ${decimals} decimals (max ${maxTok} tokens)`};
+  }
+  return {ok: true, units, whole: Number(whole)};
+}
+
+/* ================= constants & RPC ================= */
+const RPC_PRESETS = {
+  'mainnet-pn':  {net: 'mainnet', label: 'Mainnet', url: 'https://solana-rpc.publicnode.com'},
+  'mainnet-sol': {net: 'mainnet', label: 'Mainnet (Sol)', url: 'https://api.mainnet-beta.solana.com'},
+  'devnet':      {net: 'devnet',  label: 'Devnet', url: 'https://api.devnet.solana.com'},
+};
+const NET_LS = 'k8o5_rpc_cfg';
+const urlNet = new URLSearchParams(location.search).get('net');
+let NET_CFG = (() => {
+  if (urlNet === 'devnet') return {...RPC_PRESETS.devnet};
+  try { const s = JSON.parse(localStorage.getItem(NET_LS) || 'null'); if (s?.url) return s; } catch {}
+  return {...RPC_PRESETS['mainnet-pn']};
+})();
+
+const TOKENPROG = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
+const ATAPROG = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+const METAPLEX = 'metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s';
+const CBPROG = 'ComputeBudget111111111111111111111111111111';
+const SYS_B58 = '11111111111111111111111111111111';
+const CU_LIMIT = 350000;
+const METADATA_SIZE = 607;
+const META_FEE = 10_000_000;
+const PKCS8 = [0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+const LS_KEY = 'k8o5_launcher_w';
+const LAUNCHED_KEY = 'ct_launched';
+
+async function rpc(method, params, timeoutMs = 15000) {
+  const ac = new AbortController();
+  const tid = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const r = await fetch(NET_CFG.url, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({jsonrpc: '2.0', id: 1, method, params}),
+      signal: ac.signal,
+    });
+    if (!r.ok) throw new Error(`RPC HTTP ${r.status}`);
+    const j = await r.json();
+    if (j.error) { const e = new Error(j.error.message); e.logs = j.error.data?.logs; throw e; }
+    return j.result;
+  } finally { clearTimeout(tid); }
+}
+
+/* ================= ed25519 on-curve + PDA ================= */
+const powmod = (b, e, m) => { let r = 1n, x = BigInt(b) % m; while (e > 0n) { if (e & 1n) r = r * x % m; x = x * x % m; e >>= 1n; } return r; };
+const ED_P = 2n ** 255n - 19n, ED_D = (ED_P - 121665n * powmod(121666n, ED_P - 2n, ED_P) % ED_P) % ED_P, ED_SQRTM1 = powmod(2n, (ED_P - 1n) / 4n, ED_P), MASK255 = (1n << 255n) - 1n;
+const le2big = b => { let n = 0n; for (let i = b.length - 1; i >= 0; i--) n = (n << 8n) | BigInt(b[i]); return n; };
+function edOnCurve(pt) {
+  const sign = (pt[31] >> 7) & 1, y = le2big(pt) & MASK255;
+  if (y >= ED_P) return false;
+  const y2 = y * y % ED_P, u = (y2 + ED_P - 1n) % ED_P, v = (ED_D * y2 + 1n) % ED_P;
+  if (v === 0n) return false;
+  const x2 = u * powmod(v, ED_P - 2n, ED_P) % ED_P;
+  if (x2 === 0n) return sign === 0;
+  let x = powmod(x2, (ED_P + 3n) / 8n, ED_P);
+  if (x * x % ED_P !== x2) { x = x * ED_SQRTM1 % ED_P; if (x * x % ED_P !== x2) return false; }
+  return true;
+}
+async function findPda(progB58, seeds) {
+  const P = b58dec(progB58), tag = new TextEncoder().encode('ProgramDerivedAddress');
+  for (let b = 255; b >= 0; b--) {
+    const h = await sha256(cat(...seeds, [b], P, tag));
+    if (!edOnCurve(h)) return h;
+  }
+  throw new Error('PDA not found');
+}
+
+/* ================= Solana token transaction builder ================= */
+const u64le = n => { const o = new Uint8Array(8); for (let i = 0; i < 8; i++) o[i] = Number(n & 255n), n >>= 8n; return o; };
+const u32le = n => new Uint8Array([n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >> 24) & 255]);
+const u16le = n => new Uint8Array([n & 255, (n >> 8) & 255]);
+const cu16 = n => { const o = []; for (;;) { let b = n & 0x7f; n >>>= 7; if (n) b |= 0x80; o.push(b); if (!n) return new Uint8Array(o); } };
+const borshStr = s => { const b = new TextEncoder().encode(s); return cat(u32le(b.length), b); };
+const lc = (a, b) => a.localeCompare(b, 'en', {localeMatcher: 'best fit', usage: 'sort', sensitivity: 'variant', ignorePunctuation: false, numeric: false, caseFirst: 'lower'});
+
+function buildTokenMsg({owner, mint, ata, metaPda, rentMint, units, decimals, cuPriceMicro, bh, metaFields, isMutable, revokeMint}) {
+  const T = b58dec(TOKENPROG), SYS = new Uint8Array(32), CB = b58dec(CBPROG), ATP = b58dec(ATAPROG);
+  const wm = !!metaFields;
+  const OW = b58enc(owner), MI = b58enc(mint), AT = b58enc(ata), MP = wm ? b58enc(metaPda) : null;
+  const signers = [owner, mint];
+  const writable = (wm ? [[ata, AT], [metaPda, MP]] : [[ata, AT]]).sort((x, y) => lc(x[1], y[1])).map(x => x[0]);
+  const readonly = [[CB, CBPROG], [SYS, SYS_B58], [T, TOKENPROG], [ATP, ATAPROG], ...(wm ? [[b58dec(METAPLEX), METAPLEX]] : [])]
+    .sort((x, y) => lc(x[1], y[1])).map(x => x[0]);
+  const accts = [...signers, ...writable, ...readonly];
+  const pos = new Map(accts.map((k, i) => [b58enc(k), i]));
+  const A = {
+    owner: pos.get(OW), mint: pos.get(MI), ata: pos.get(AT), meta: MP != null ? pos.get(MP) : -1,
+    cb: pos.get(CBPROG), sys: pos.get(SYS_B58), tok: pos.get(TOKENPROG), atp: pos.get(ATAPROG), mpl: wm ? pos.get(METAPLEX) : -1
+  };
+  const ix = (prog, keys, data) => cat([prog], cu16(keys.length), Uint8Array.from(keys), cu16(data.length), data);
+  const ixs = [
+    ix(A.cb, [], cat([2], u32le(CU_LIMIT))),
+    ...(cuPriceMicro > 0n ? [ix(A.cb, [], cat([3], u64le(cuPriceMicro)))] : []),
+    ix(A.sys, [A.owner, A.mint], cat(u32le(0), u64le(BigInt(rentMint)), u64le(82n), T)),
+    ix(A.tok, [A.mint], cat([20, decimals], owner, [0])),
+    ix(A.atp, [A.owner, A.ata, A.owner, A.mint, A.sys, A.tok], [1]),
+  ];
+  if (wm) {
+    ixs.push(ix(A.mpl, [A.meta, A.mint, A.owner, A.owner, A.owner, A.sys],
+      cat([33], borshStr(metaFields.name), borshStr(metaFields.sym), borshStr(metaFields.uri),
+          u16le(0), [0], [0], [0], [isMutable ? 1 : 0], [0])));
+  }
+  ixs.push(ix(A.tok, [A.mint, A.ata, A.owner], cat([7], u64le(units))));
+  if (revokeMint) {
+    // SPL Token SetAuthority (6), AuthorityType::MintTokens (0), COption::None (0)
+    ixs.push(ix(A.tok, [A.mint, A.owner], Uint8Array.from([6, 0, 0])));
+  }
+  return cat([2, 0, readonly.length], cu16(accts.length), ...accts, bh, cu16(ixs.length), ...ixs);
+}
+
+/* ================= IPFS upload (multi-provider) ================= */
+async function ipfsAdd(blob, name) {
+  const jwt = $('#fPinata').value.trim();
+  if (jwt) {
+    const fd = new FormData();
+    fd.append('file', blob, name);
+    const r = await fetch('https://api.pinata.cloud/pinning/pinFileToIPFS', {
+      method: 'POST', headers: {Authorization: 'Bearer ' + jwt}, body: fd
+    });
+    if (!r.ok) throw new Error('Pinata upload failed (' + r.status + ')');
+    const j = await r.json();
+    if (!j.IpfsHash) throw new Error('Pinata returned no IpfsHash');
+    return j.IpfsHash;
+  }
+  const endpoints = [
+    'https://api.thegraph.com/ipfs/api/v0/add',
+    'https://ipfs.infura.io:5001/api/v0/add',
+  ];
+  let lastErr;
+  for (const url of endpoints) {
+    try {
+      const fd = new FormData(); fd.append('file', blob, name);
+      const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 20000);
+      const r = await fetch(url, {method: 'POST', body: fd, signal: ac.signal});
+      clearTimeout(t);
+      if (!r.ok) { lastErr = new Error('IPFS HTTP ' + r.status); continue; }
+      const j = await r.json();
+      if (j.Hash) return j.Hash;
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error('IPFS upload failed — add a free Pinata JWT in Advanced or try again (' + (lastErr?.message || 'network') + ')');
+}
+
+/* ================= wallet & signing ================= */
+const W = {mode: 'none', providerName: '', key: null, seed: null, pub: null, addr: '', bal: null};
+function getBrowserProviders() {
+  const out = [];
+  if (window.phantom?.solana) out.push({name: 'Phantom', p: window.phantom.solana});
+  if (window.solflare?.isSolflare) out.push({name: 'Solflare', p: window.solflare});
+  if (window.backpack?.isBackpack) out.push({name: 'Backpack', p: window.backpack});
+  if (!out.length && window.solana) out.push({name: 'Browser wallet', p: window.solana});
+  return out;
+}
+function loadWallet() {
+  let d = null;
+  try { d = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); } catch {}
+  if (!d?.addr || !d?.seedB58) return Promise.resolve();
+  const seed = b58dec(d.seedB58);
+  return crypto.subtle.importKey('pkcs8', cat(PKCS8, seed), {name: 'Ed25519'}, true, ['sign'])
+    .then(key => crypto.subtle.exportKey('jwk', key))
+    .then(j => { Object.assign(W, {mode: 'key', providerName: 'local key', key, seed, pub: unb64(j.x), addr: d.addr}); refreshWallet(); fetchBal(); })
+    .catch(() => {});
+}
+async function connectBrowser(prov) {
+  const res = await prov.p.connect();
+  const addr = (res?.publicKey?.toString() || prov.p.publicKey?.toString() || '').trim();
+  if (!addr) throw new Error('wallet returned no address');
+  Object.assign(W, {mode: 'browser', providerName: prov.name, provider: prov.p, key: null, seed: null, addr, pub: b58dec(addr)});
+  refreshWallet();
+  fetchBal();
+}
+async function importKey(txt) {
+  let b;
+  if (txt instanceof Uint8Array) b = txt.slice();
+  else {
+    const s = String(txt).trim();
+    if (s.startsWith('[')) b = Uint8Array.from(JSON.parse(s));
+    else if (/^[0-9a-fA-F]{64}$/.test(s)) b = Uint8Array.from(s.match(/../g).map(x => parseInt(x, 16)));
+    else b = b58dec(s.replace(/\s+/g, ''));
+  }
+  if (b.length === 64) b = b.slice(0, 32);
+  if (b.length !== 32) throw new Error('expected a 32-byte seed (hex, base58 or JSON array)');
+  let key;
+  try { key = await crypto.subtle.importKey('pkcs8', cat(PKCS8, b), {name: 'Ed25519'}, true, ['sign']); }
+  catch { throw new Error('this browser lacks Ed25519 in WebCrypto (requires Chrome 137+, Firefox 130+, Safari 17+)'); }
+  const jwk = await crypto.subtle.exportKey('jwk', key);
+  const pub = unb64(jwk.x);
+  Object.assign(W, {mode: 'key', providerName: 'local key', provider: null, key, seed: b, pub, addr: b58enc(pub)});
+  localStorage.setItem(LS_KEY, JSON.stringify({addr: W.addr, seedB58: b58enc(b)}));
+  refreshWallet();
+  fetchBal();
+}
+async function newWallet() { await importKey(crypto.getRandomValues(new Uint8Array(32))); }
+async function fetchBal() {
+  if (!W.addr) return;
+  try {
+    W.bal = (await rpc('getBalance', [W.addr])).value / 1e9;
+    $('#netBtn').classList.remove('err');
+  } catch {
+    W.bal = null;
+  }
+  refreshWallet();
+}
+function disconnect() {
+  try { if (W.mode === 'browser' && W.provider?.disconnect) W.provider.disconnect(); } catch {}
+  Object.assign(W, {mode: 'none', providerName: '', provider: null, key: null, seed: null, pub: null, addr: '', bal: null});
+  localStorage.removeItem(LS_KEY);
+  refreshWallet();
+}
+function refreshWallet() {
+  const btn = $('#walletBtn');
+  if (W.mode === 'none') { btn.classList.remove('live'); $('#walletBtnTxt').textContent = 'Connect wallet'; }
+  else { btn.classList.add('live'); $('#walletBtnTxt').textContent = `${short(W.addr)}${W.bal != null ? ' · ' + W.bal.toFixed(3) : ''}`; }
+  $('#sOwner').textContent = W.addr ? short(W.addr) : '— connect wallet';
+  updateSummaryLabels();
+  updateLaunchBtn();
+}
+
+/* Sign owner signature either locally via WebCrypto or via browser wallet (verifying signature locally!) */
+async function signOwnerMsg(msg, mintSig) {
+  if (W.mode === 'key') {
+    return new Uint8Array(await crypto.subtle.sign('Ed25519', W.key, msg));
+  }
+  const p = W.provider;
+  if (!p) throw new Error('no wallet provider connected');
+  // 1) Try signTransaction with a minimal VersionedTransaction-compatible duck-type
+  if (typeof p.signTransaction === 'function') {
+    try {
+      const dummySigs = [new Uint8Array(64), mintSig];
+      const txShim = {
+        version: 'legacy',
+        signatures: dummySigs,
+        message: {
+          serialize: () => msg,
+          header: {numRequiredSignatures: 2, numReadonlySignedAccounts: 0, numReadonlyUnsignedAccounts: msg[2]},
+        },
+        serialize: () => cat([2], ...txShim.signatures, msg),
+      };
+      const signed = await p.signTransaction(txShim);
+      const rawSig = signed?.signatures?.[0];
+      if (rawSig && rawSig.length === 64 && rawSig.some(x => x !== 0)) {
+        const sig = new Uint8Array(rawSig);
+        if (await verifyEd25519(W.pub, sig, msg)) return sig;
+      }
+    } catch {}
+  }
+  // 2) Fallback: signMessage (some adapters allow signing raw message bytes directly)
+  if (typeof p.signMessage === 'function') {
+    const r = await p.signMessage(msg);
+    const sig = new Uint8Array(r?.signature || r);
+    if (sig.length === 64 && await verifyEd25519(W.pub, sig, msg)) return sig;
+    throw new Error('browser wallet wrapped the message instead of raw tx bytes — use a local key in this browser or a wallet supporting raw signTransaction');
+  }
+  throw new Error('wallet does not support transaction signing');
+}
+async function verifyEd25519(pub, sig, msg) {
+  try {
+    const k = await crypto.subtle.importKey('raw', pub, {name: 'Ed25519'}, false, ['verify']);
+    return await crypto.subtle.verify('Ed25519', k, sig, msg);
+  } catch { return true; } // if browser doesn't support verify, skip
+}
+
+/* ================= modals ================= */
+function openWalletModal() {
+  const m = $('#walletModal'), body = $('#wmBody');
+  if (W.mode === 'none') {
+    $('#wmTitle').textContent = 'Connect a wallet';
+    const provs = getBrowserProviders();
+    body.innerHTML = `
+      ${provs.map((p, i) => `<button class="mbtn primary" data-prov="${i}" type="button">Connect ${esc(p.name)}</button>`).join('')}
+      ${!provs.length ? '<p style="margin:0;font-size:11.5px;color:var(--muted)">No browser wallet detected — create or import a key below.</p>' : ''}
+      <button class="mbtn" id="mNew" type="button">Create burner wallet in browser</button>
+      <button class="mbtn" id="mImport" type="button">Import 32-byte private key</button>
+      <div id="mImportBox" hidden style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+        <textarea id="mKey" class="inp mono" rows="2" placeholder="32-byte seed: base58, hex or JSON array" style="font-size:11px"></textarea>
+        <button class="mbtn primary" id="mImportGo" type="button">Import</button>
+      </div>
+      <p class="fine">Local keys are stored only in your browser's localStorage and never leave this page. For real launches, use a dedicated funding wallet.</p>`;
+    $$('[data-prov]').forEach(b => b.onclick = async () => {
+      try { await connectBrowser(provs[+b.dataset.prov]); m.classList.remove('open'); } catch (e) { alert(e.message); }
+    });
+    $('#mNew').onclick = async () => { try { await newWallet(); m.classList.remove('open'); } catch (e) { alert(e.message); } };
+    $('#mImport').onclick = () => { const b = $('#mImportBox'); b.hidden = !b.hidden; b.style.display = b.hidden ? '' : 'flex'; };
+    $('#mImportGo').onclick = async () => { try { await importKey($('#mKey').value); m.classList.remove('open'); } catch (e) { alert(e.message); } };
+  } else {
+    $('#wmTitle').textContent = 'Wallet';
+    body.innerHTML = `
+      <div class="addrbox"><b>${esc(W.addr)}</b><button class="mbtn" id="mCp" type="button" style="height:26px;padding:0 9px">copy</button></div>
+      <div style="font-size:12px;color:var(--muted)">Balance: <b style="color:var(--ink)" class="tnum">${W.bal != null ? fmtSol(W.bal) : '—'}</b> · ${esc(W.providerName)} · <b style="color:${NET_CFG.net === 'devnet' ? 'var(--gold)' : 'var(--phos)'}">${NET_CFG.net}</b></div>
+      ${W.seed ? '<button class="mbtn" id="mExport" type="button">Copy private key (base58)</button>' : ''}
+      ${NET_CFG.net === 'devnet' ? '<button class="mbtn primary" id="mAir" type="button">Airdrop 2 SOL (devnet faucet)</button>' : ''}
+      <button class="mbtn" id="mRefresh" type="button">Refresh balance</button>
+      <button class="mbtn" id="mOut" type="button" style="color:var(--alert)">Disconnect</button>`;
+    $('#mCp').onclick = async () => { await navigator.clipboard.writeText(W.addr); $('#mCp').textContent = 'copied ✓'; };
+    const ex = $('#mExport'); if (ex) ex.onclick = async () => { await navigator.clipboard.writeText(b58enc(W.seed)); ex.textContent = 'copied ✓'; };
+    const air = $('#mAir'); if (air) air.onclick = async () => {
+      air.disabled = true; air.textContent = 'requesting airdrop…';
+      try { await rpc('requestAirdrop', [W.addr, 2e9]); await sleep(3500); await fetchBal(); air.textContent = 'airdropped ✓'; }
+      catch { air.disabled = false; air.textContent = 'airdrop rate-limited — retry'; }
+    };
+    $('#mRefresh').onclick = async () => { await fetchBal(); refreshWallet(); };
+    $('#mOut').onclick = () => { disconnect(); m.classList.remove('open'); };
+  }
+  m.classList.add('open');
+}
+$('#walletBtn').onclick = openWalletModal;
+$('#netBtn').onclick = () => { $('#customRpcInp').value = NET_CFG.url; $('#netModal').classList.add('open'); };
+$$('[data-rpc-preset]').forEach(b => b.onclick = () => {
+  NET_CFG = {...RPC_PRESETS[b.dataset.rpcPreset]};
+  localStorage.setItem(NET_LS, JSON.stringify(NET_CFG));
+  applyNet();
+  $('#netModal').classList.remove('open');
+});
+$('#customRpcSave').onclick = () => {
+  const url = $('#customRpcInp').value.trim();
+  if (!/^https?:\/\//.test(url)) return alert('Enter a valid https:// RPC URL');
+  NET_CFG = {net: /devnet/i.test(url) ? 'devnet' : 'mainnet', label: /devnet/i.test(url) ? 'Devnet (Custom)' : 'Custom RPC', url};
+  localStorage.setItem(NET_LS, JSON.stringify(NET_CFG));
+  applyNet();
+  $('#netModal').classList.remove('open');
+};
+$$('.modal-bg').forEach(m => m.addEventListener('click', e => { if (e.target === m) m.classList.remove('open'); }));
+
+function applyNet() {
+  const nb = $('#netBtn');
+  nb.classList.toggle('dev', NET_CFG.net === 'devnet');
+  $('#netBtnTxt').textContent = NET_CFG.label;
+  refreshRent();
+  fetchBal();
+  renderMine();
+}
+
+/* ================= form state & live preview ================= */
+const F = {img: null, imgUrl: '', imgThumb: '', supplyStr: '1000000000', decimals: 8, meta: true, imm: false, revoke: true, vanity: null};
+let rent = [1461600, 2039280, 5616720]; // exact 82 B / 165 B / 607 B rent-exemption defaults, updated live from RPC
+let solUsd = null;
+
+function prioSol() {
+  const v = parseFloat($('#fPrio').value);
+  return isFinite(v) && v >= 0 ? Math.min(v, 0.05) : 0.0001;
+}
+function cuPriceMicro() {
+  // prioSol * 1e9 lamports / CU_LIMIT * 1e6 micro-lamports
+  return BigInt(Math.round(prioSol() * 1e15 / CU_LIMIT));
+}
+function netSol() { return 0.00001 + prioSol(); } // 2 signatures * 5000 lamports = 0.00001 SOL + priority
+function totalCost() { return (rent[0] + rent[1] + (F.meta ? rent[2] + META_FEE : 0)) / 1e9 + netSol(); }
+
+function refreshRent() {
+  Promise.all([82, 165, METADATA_SIZE].map(s => rpc('getMinimumBalanceForRentExemption', [s])))
+    .then(r => { if (r.every(x => typeof x === 'number' && x > 0)) { rent = r; renderCost(); $('#netBtn').classList.remove('err'); } })
+    .catch(() => { $('#netBtn').classList.add('err'); });
+}
+function fetchSolPrice() {
+  fetch('https://api.coinbase.com/v2/prices/SOL-USD/spot')
+    .then(r => r.json()).then(j => { const p = parseFloat(j?.data?.amount); if (p > 0) { solUsd = p; renderCost(); } })
+    .catch(() => {});
+}
+function renderCost() {
+  const tm = rent[0] / 1e9, ta = rent[1] / 1e9, tmeta = F.meta ? (rent[2] + META_FEE) / 1e9 : 0, net = netSol(), tot = tm + ta + tmeta + net;
+  $('#lMint').textContent = fmtSol(tm);
+  $('#lAta').textContent = fmtSol(ta);
+  $('#lMeta').textContent = fmtSol(rent[2] / 1e9);
+  $('#lFee').textContent = fmtSol(META_FEE / 1e9);
+  $('#lNet').textContent = fmtSol(net);
+  $('#liMeta').style.display = F.meta ? '' : 'none';
+  $('#liFee').style.display = F.meta ? '' : 'none';
+  $('#bMeta').style.display = F.meta ? '' : 'none';
+  $('#bFee').style.display = F.meta ? '' : 'none';
+  $('#metaCost').textContent = '≈ ' + ((rent[2] + META_FEE) / 1e9).toFixed(4) + ' SOL';
+  $('#sTotal').textContent = '≈ ' + tot.toFixed(4) + ' SOL';
+  $('#statTotal').textContent = '≈ ' + tot.toFixed(4);
+  $('#cmpCost').textContent = '≈ ' + tot.toFixed(4) + ' SOL';
+  $('#cmpWhy').textContent = F.meta ? 'rents + 0.01 SOL Metaplex fee + priority' : 'just two refundable rents + priority';
+  if (solUsd) {
+    $('#usdPerSol').textContent = `SOL ≈ $${solUsd.toFixed(0)}`;
+    $('#sUsd').textContent = `≈ $${(tot * solUsd).toFixed(2)} USD`;
+  }
+  const d = tm + ta + tmeta + net * 4;
+  $('#bMint').style.width = (tm / d * 100) + '%';
+  $('#bAta').style.width = (ta / d * 100) + '%';
+  $('#bMeta').style.width = ((F.meta ? rent[2] / 1e9 : 0) / d * 100) + '%';
+  $('#bFee').style.width = ((F.meta ? META_FEE / 1e9 : 0) / d * 100) + '%';
+  $('#bNet').style.width = (net * 4 / d * 100) + '%';
+  renderMine();
+  updateLaunchBtn();
+}
+
+function updateSummaryLabels() {
+  const sMa = $('#sMintAuth');
+  if (F.revoke) { sMa.textContent = 'revoked at launch'; sMa.className = 'good'; }
+  else { sMa.textContent = W.addr ? short(W.addr) : 'your wallet'; sMa.className = 'warn'; }
+  $('#statSec').textContent = F.revoke ? 'Revoked' : 'Wallet';
+  $('#sDec').textContent = String(F.decimals);
+  $('#sMeta').textContent = F.meta ? (F.imm ? 'IPFS + locked' : 'IPFS + mutable') : 'IPFS off-chain';
+  $('#sMintAddr').textContent = F.vanity ? short(F.vanity.mint) : 'ephemeral random';
+  $('#lblRevoke').classList.toggle('on', F.revoke);
+  $('#lblMeta').classList.toggle('on', F.meta);
+  $('#lblImm').classList.toggle('on', F.imm && F.meta);
+  $('#fImm').disabled = !F.meta;
+  updatePreview();
+}
+function updatePreview() {
+  const name = $('#fName').value.trim() || 'Token Name';
+  const sym = ($('#fSym').value.trim() || 'SYMBOL').toUpperCase();
+  const desc = $('#fDesc').value.trim() || 'Token description will appear in wallets & explorers once launched.';
+  const supCheck = parseTokenUnits($('#fSupply').value, F.decimals);
+  const supTxt = supCheck.ok ? fmt(supCheck.whole, 0) : '—';
+  $('#pvName').textContent = name;
+  $('#pvSym').textContent = `$${sym} · ${supTxt} supply`;
+  $('#pvDesc').textContent = desc;
+  $('#pvAva').innerHTML = F.imgUrl ? `<img src="${F.imgUrl}" alt="">` : esc(sym.slice(0, 4));
+  const badges = [
+    `<span class="pv-b ${F.revoke ? 'ok' : 'warn'}">${F.revoke ? 'Mint Revoked ✓' : 'Mintable'}</span>`,
+    `<span class="pv-b ok">Freeze None ✓</span>`,
+    `<span class="pv-b ok">0% Tax</span>`,
+    F.meta ? `<span class="pv-b ${F.imm ? 'ok' : ''}">${F.imm ? 'Immutable Meta ✓' : 'Mutable Meta'}</span>` : '<span class="pv-b">No On-Chain Meta</span>',
+  ];
+  $('#pvBadges').innerHTML = badges.join('');
+}
+
+function setErr(msg) { $('#errBox').textContent = msg || ''; updateLaunchBtn(); }
+function updateLaunchBtn() {
+  const v = parseTokenUnits($('#fSupply').value, F.decimals);
+  const readyForm = F.img && $('#fName').value.trim() && $('#fSym').value.trim() && v.ok;
+  const funded = W.bal == null || W.bal >= totalCost();
+  const ok = W.mode !== 'none' && readyForm && funded;
+  $('#launchBtn').disabled = !ok || busy;
+  $('#simBtn').disabled = W.mode === 'none' || !v.ok || busy;
+  return ok;
+}
+function renderSupply() {
+  const v = parseTokenUnits($('#fSupply').value, F.decimals);
+  $('#sSupply').textContent = v.ok ? fmt(v.whole, 0) : '—';
+  setErr(v.ok ? '' : v.why);
+  updatePreview();
+}
+
+/* Form event bindings */
+[['fName', 'cName', 32], ['fSym', 'cSym', 10], ['fDesc', 'cDesc', 500], ['fX', 'cX', 120], ['fWeb', 'cWeb', 120], ['fTg', 'cTg', 120]].forEach(([id, cid, max]) => {
+  const el = $('#' + id);
+  el.addEventListener('input', () => { $('#' + cid).textContent = el.value.length + '/' + max; updatePreview(); updateLaunchBtn(); });
+});
+$('#fSupply').addEventListener('input', () => { $$('#supSeg button').forEach(b => b.classList.remove('on')); renderSupply(); });
+$$('#supSeg button').forEach(b => b.addEventListener('click', () => {
+  $$('#supSeg button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  $('#fSupply').value = b.dataset.sup;
+  renderSupply();
+}));
+$$('#decSeg button').forEach(b => b.addEventListener('click', () => {
+  $$('#decSeg button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  F.decimals = +b.dataset.dec;
+  updateSummaryLabels();
+  renderSupply();
+}));
+$('#fMeta').addEventListener('change', () => { F.meta = $('#fMeta').checked; updateSummaryLabels(); renderCost(); });
+$('#fImm').addEventListener('change', () => { F.imm = $('#fImm').checked; updateSummaryLabels(); });
+$('#fRevoke').addEventListener('change', () => { F.revoke = $('#fRevoke').checked; updateSummaryLabels(); });
+$('#fPrio').addEventListener('input', renderCost);
+$('#advBtn').onclick = () => {
+  const open = $('#advBox').classList.toggle('open');
+  $('#advBtn').textContent = (open ? '⚙ Advanced: Vanity mint address & IPFS / Priority fee ▴' : '⚙ Advanced: Vanity mint address & IPFS / Priority fee ▾');
+};
+$('#tabSpec').onclick = () => { $('#tabSpec').classList.add('on'); $('#tabPrev').classList.remove('on'); $('#paneSpec').hidden = false; $('#panePrev').hidden = true; };
+$('#tabPrev').onclick = () => { $('#tabPrev').classList.add('on'); $('#tabSpec').classList.remove('on'); $('#panePrev').hidden = false; $('#paneSpec').hidden = true; };
+
+/* ================= Image handling (click, drag-drop, Ctrl+V paste, tiny thumb) ================= */
+function makeThumb(file) {
+  return new Promise(res => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = 72; c.height = 72;
+      const ctx = c.getContext('2d');
+      const s = Math.min(img.width, img.height);
+      ctx.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 72, 72);
+      res({w: img.width, h: img.height, data: c.toDataURL('image/webp', 0.7)});
+    };
+    img.onerror = () => res({w: 0, h: 0, data: ''});
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function handleImageFile(f) {
+  if (!f || !f.type.startsWith('image/')) { setErr('please choose a valid image file'); return; }
+  if (f.size > 4 * 1024 * 1024) { setErr('image must be under 4 MB'); return; }
+  if (F.imgUrl) URL.revokeObjectURL(F.imgUrl);
+  F.img = f;
+  F.imgUrl = URL.createObjectURL(f);
+  const info = await makeThumb(f);
+  F.imgThumb = info.data;
+  const btn = $('#imgBtn');
+  btn.innerHTML = `<img id="imgPh" src="${F.imgUrl}" alt="preview"><span class="img-ov"><span>${info.w ? info.w + '×' + info.h : 'ready'}</span><span>Change</span></span><input type="file" id="imgFile" accept="image/*" hidden>`;
+  $('#imgFile').onchange = e => handleImageFile(e.target.files[0]);
+  setErr('');
+  updatePreview();
+  updateLaunchBtn();
+}
+$('#imgBtn').onclick = e => { if (e.target.tagName !== 'INPUT') $('#imgFile').click(); };
+$('#imgFile').onchange = e => handleImageFile(e.target.files[0]);
+['dragenter', 'dragover'].forEach(ev => $('#imgBtn').addEventListener(ev, e => { e.preventDefault(); $('#imgBtn').classList.add('drag'); }));
+['dragleave', 'drop'].forEach(ev => $('#imgBtn').addEventListener(ev, e => { e.preventDefault(); $('#imgBtn').classList.remove('drag'); }));
+$('#imgBtn').addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (f) handleImageFile(f); });
+window.addEventListener('paste', e => {
+  const item = [...(e.clipboardData?.items || [])].find(i => i.type.startsWith('image/'));
+  if (item) { const f = item.getAsFile(); if (f) handleImageFile(f); }
+});
+
+/* ================= Vanity mint grinder ================= */
+let grinding = false;
+function checkVanityB58(s) { return [...s].every(c => B58A.includes(c)); }
+$('#vanGo').onclick = async () => {
+  if (grinding) { grinding = false; return; }
+  const pre = $('#fVanPrefix').value.trim(), suf = $('#fVanSuffix').value.trim();
+  if (!pre && !suf) return alert('Enter a prefix or suffix first (e.g. k8 or sol)');
+  if (!checkVanityB58(pre + suf)) return alert('Base58 only — characters 0, O, I, l do not exist in Solana addresses');
+  if (pre.length + suf.length > 4) if (!confirm('4+ characters can take several minutes in a browser. Continue?')) return;
+  const cs = $('#fVanCase').checked;
+  const pMatch = cs ? pre : pre.toLowerCase(), sMatch = cs ? suf : suf.toLowerCase();
+  grinding = true;
+  $('#vanGo').textContent = 'Stop';
+  let tries = 0, t0 = performance.now();
+  while (grinding) {
+    for (let i = 0; i < 40 && grinding; i++) {
+      tries++;
+      const kp = await crypto.subtle.generateKey({name: 'Ed25519'}, true, ['sign']);
+      const pubBytes = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+      const mint = b58enc(pubBytes);
+      const cmp = cs ? mint : mint.toLowerCase();
+      if ((!pMatch || cmp.startsWith(pMatch)) && (!sMatch || cmp.endsWith(sMatch))) {
+        F.vanity = {key: kp.privateKey, pub: pubBytes, mint};
+        grinding = false;
+        $('#vanityStat').textContent = `found in ${tries.toLocaleString()} tries`;
+        $('#vanResult').innerHTML = `<span class="vanity-pill mono">${esc(mint)}</span>`;
+        $('#vanClr').hidden = false;
+        updateSummaryLabels();
+        break;
+      }
+    }
+    const sec = (performance.now() - t0) / 1000;
+    if (grinding) $('#vanityStat').textContent = `${tries.toLocaleString()} keys (${Math.round(tries / Math.max(sec, 0.1))}/s)…`;
+    await new Promise(r => setTimeout(r, 0));
+  }
+  $('#vanGo').textContent = 'Grind';
+};
+$('#vanClr').onclick = () => {
+  F.vanity = null;
+  $('#vanResult').innerHTML = '';
+  $('#vanityStat').textContent = 'random keypair';
+  $('#vanClr').hidden = true;
+  updateSummaryLabels();
+};
+
+/* ================= Launched list + tape ================= */
+function getLaunched() { try { return JSON.parse(localStorage.getItem(LAUNCHED_KEY) || '[]'); } catch { return []; } }
+function renderMine() {
+  const list = getLaunched().slice(0, 20);
+  $('#myList').innerHTML = list.length ? list.map(l => {
+    const dev = l.net === 'devnet';
+    return `
+    <div class="my-row">
+      <div class="sym">${l.thumb ? `<img src="${esc(l.thumb)}" alt="">` : esc((l.sym || '?').slice(0, 5))}</div>
+      <div class="l"><b>$${esc(l.sym)} — ${esc(l.name || '')}${dev ? ' <span style="color:var(--gold);font-size:10px">DEVNET</span>' : ''}</b><span class="mono">${esc(short(l.mint || ''))} · ${l.supply ? fmt(+l.supply, 0) + ' tokens' : ''}</span></div>
+      <div class="r tnum">
+        <span>${ago(l.t || Date.now())}</span>
+        <button type="button" onclick="copyMint('${esc(l.mint)}', this)">copy mint</button>
+        <a href="https://solscan.io/token/${esc(l.mint)}${dev ? '?cluster=devnet' : ''}" target="_blank" rel="noopener">solscan</a>
+        ${dev ? '' : `<a href="https://rugcheck.xyz/tokens/${esc(l.mint)}" target="_blank" rel="noopener">rugcheck</a>`}
+        ${dev ? '' : `<a href="https://dexscreener.com/solana/${esc(l.mint)}" target="_blank" rel="noopener">dexscreener</a>`}
+      </div>
+    </div>`;
+  }).join('') : `<div class="empty">No launches yet — your first coin is ${totalCost().toFixed(4)} SOL away.</div>`;
+}
+window.copyMint = async (m, btn) => {
+  await navigator.clipboard.writeText(m);
+  const orig = btn.textContent; btn.textContent = 'copied ✓';
+  setTimeout(() => btn.textContent = orig, 1400);
+};
+function renderTape() {
+  const launches = getLaunched().slice(0, 8).map(l => `<span class="tape-item"><span class="z g"></span><b>$${esc(l.sym)}</b> ${esc(l.name || '')} · ${ago(l.t || Date.now())}</span>`);
+  const house = [
+    '<span class="tape-item"><span class="z"></span><b>platform fee</b> 0.00 SOL</span>',
+    '<span class="tape-item"><span class="z"></span><b>trade tax</b> 0%</span>',
+    '<span class="tape-item"><span class="z"></span><b>atomic revoke</b> 0 SOL</span>',
+    '<span class="tape-item"><span class="z"></span><b>rent</b> refundable</span>',
+    '<span class="tape-item"><span class="z"></span><b>100% supply</b> to your wallet</span>',
+    '<span class="tape-item"><span class="z"></span><b>keys</b> never leave browser</span>',
+  ];
+  const items = [...launches, ...house].join('');
+  $('#tape').innerHTML = items + items;
+}
+
+/* ================= Simulate & Launch ================= */
+async function getMintSetup() {
+  if (F.vanity) return {mkey: F.vanity.key, mintPub: F.vanity.pub, mint: F.vanity.mint};
+  const mseed = crypto.getRandomValues(new Uint8Array(32));
+  const mkey = await crypto.subtle.importKey('pkcs8', cat(PKCS8, mseed), {name: 'Ed25519'}, true, ['sign']);
+  const mintPub = unb64((await crypto.subtle.exportKey('jwk', mkey)).x);
+  return {mkey, mintPub, mint: b58enc(mintPub)};
+}
+
+$('#simBtn').onclick = async () => {
+  if (!W.pub) return;
+  const out = $('#simOut'), sb = $('#simBtn');
+  sb.disabled = true; sb.textContent = 'Simulating…';
+  out.className = 'sim-out'; out.style.display = 'none';
+  try {
+    const v = parseTokenUnits($('#fSupply').value, F.decimals);
+    if (!v.ok) throw new Error(v.why);
+    const name = ($('#fName').value.trim() || 'SimToken').slice(0, 32);
+    const sym = ($('#fSym').value.trim() || 'SIM').toUpperCase().slice(0, 10);
+    const {mintPub} = await getMintSetup();
+    const [rents, bh, ata, metaPda] = await Promise.all([
+      Promise.all([82, 165, METADATA_SIZE].map(s => rpc('getMinimumBalanceForRentExemption', [s]))).catch(() => null),
+      rpc('getLatestBlockhash', [{commitment: 'confirmed'}]).then(x => b58dec(x.value.blockhash)),
+      findPda(ATAPROG, [W.pub, b58dec(TOKENPROG), mintPub]),
+      F.meta ? findPda(METAPLEX, [new TextEncoder().encode('metadata'), b58dec(METAPLEX), mintPub]) : Promise.resolve(null),
+    ]);
+    if (rents) { rent = rents; renderCost(); }
+    const metaFields = F.meta ? {name, sym, uri: 'https://ipfs.io/ipfs/QmSimulationPlaceholderUri000000000000000000'} : null;
+    const msg = buildTokenMsg({
+      owner: W.pub, mint: mintPub, ata, metaPda, rentMint: rent[0],
+      units: v.units, decimals: F.decimals, cuPriceMicro: cuPriceMicro(),
+      bh, metaFields, isMutable: !F.imm, revokeMint: F.revoke
+    });
+    const wire = cat([2], new Uint8Array(64), new Uint8Array(64), msg);
+    const sim = await rpc('simulateTransaction', [b64(wire), {encoding: 'base64', sigVerify: false, replaceRecentBlockhash: true, commitment: 'confirmed'}]);
+    if (sim?.value?.err) {
+      const logs = (sim.value.logs || []).filter(l => /Error|failed|insufficient/i.test(l)).slice(-2).join(' · ');
+      throw new Error((typeof sim.value.err === 'string' ? sim.value.err : JSON.stringify(sim.value.err)) + (logs ? ' — ' + logs : ''));
+    }
+    out.className = 'sim-out ok';
+    out.style.display = 'block';
+    out.textContent = `✓ Simulation passed (${(sim.value.unitsConsumed || 0).toLocaleString()} CU used). Ready to launch.`;
+  } catch (e) {
+    out.className = 'sim-out fail';
+    out.style.display = 'block';
+    out.textContent = 'Simulation failed: ' + (e.message || e);
+  } finally {
+    sb.textContent = 'Simulate';
+    updateLaunchBtn();
+  }
+};
+
+let busy = false;
+$('#launchBtn').onclick = async () => {
+  if (busy) return;
+  if (!updateLaunchBtn()) { setErr(!W.addr ? 'connect a wallet first' : ''); return; }
+  busy = true;
+  const btn = $('#launchBtn');
+  btn.disabled = true;
+  $('#simBtn').disabled = true;
+  $('#simOut').style.display = 'none';
+  setErr('');
+
+  const name = $('#fName').value.trim();
+  const sym = $('#fSym').value.trim().toUpperCase();
+  const desc = $('#fDesc').value.trim();
+  const x = $('#fX').value.trim(), web = $('#fWeb').value.trim(), tg = $('#fTg').value.trim();
+  const v = parseTokenUnits($('#fSupply').value, F.decimals);
+  const tStart = Date.now();
+
+  try {
+    btn.textContent = '1/4 uploading image to IPFS…';
+    const image = `https://ipfs.io/ipfs/${await ipfsAdd(F.img, F.img.name || 'image.png')}`;
+
+    btn.textContent = '2/4 pinning metadata…';
+    const meta = {
+      name, symbol: sym, description: desc, image,
+      showName: true, createdOn: 'https://k8o5.dev',
+      extensions: {}
+    };
+    if (x) { meta.twitter = x; meta.extensions.twitter = x; }
+    if (web) { meta.website = web; meta.extensions.website = web; }
+    if (tg) { meta.telegram = tg; meta.extensions.telegram = tg; }
+    if (!Object.keys(meta.extensions).length) delete meta.extensions;
+
+    const uri = `https://ipfs.io/ipfs/${await ipfsAdd(new Blob([JSON.stringify(meta)], {type: 'application/json'}), 'metadata.json')}`;
+    if (F.meta && (name.length > 32 || sym.length > 10 || uri.length > 200)) {
+      throw new Error('on-chain metadata limits exceeded: name ≤ 32, ticker ≤ 10, uri ≤ 200');
+    }
+
+    btn.textContent = '3/4 building + signing…';
+    const {mkey, mintPub, mint} = await getMintSetup();
+    const metaFields = F.meta ? {name, sym, uri} : null;
+    const [rents, bh, ata, metaPda] = await Promise.all([
+      Promise.all([82, 165, METADATA_SIZE].map(s => rpc('getMinimumBalanceForRentExemption', [s]))).catch(() => null),
+      rpc('getLatestBlockhash', [{commitment: 'confirmed'}]).then(r => b58dec(r.value.blockhash)),
+      findPda(ATAPROG, [W.pub, b58dec(TOKENPROG), mintPub]),
+      F.meta ? findPda(METAPLEX, [new TextEncoder().encode('metadata'), b58dec(METAPLEX), mintPub]) : Promise.resolve(null),
+    ]);
+    if (rents) { rent = rents; renderCost(); }
+    const need = totalCost();
+    if (W.bal != null && W.bal < need) {
+      throw new Error(`insufficient SOL in ${short(W.addr)} (have ${W.bal.toFixed(4)} SOL, need ≈ ${need.toFixed(4)})`);
+    }
+
+    const msg = buildTokenMsg({
+      owner: W.pub, mint: mintPub, ata, metaPda, rentMint: rent[0],
+      units: v.units, decimals: F.decimals, cuPriceMicro: cuPriceMicro(),
+      bh, metaFields, isMutable: !F.imm, revokeMint: F.revoke
+    });
+
+    const mintSig = new Uint8Array(await crypto.subtle.sign('Ed25519', mkey, msg));
+    const ownerSig = await signOwnerMsg(msg, mintSig);
+    const wire = cat([2], ownerSig, mintSig, msg);
+
+    btn.textContent = '4/4 sending transaction…';
+    let sig;
+    try {
+      sig = await rpc('sendTransaction', [b64(wire), {encoding: 'base64', skipPreflight: false, preflightCommitment: 'confirmed', maxRetries: 4}]);
+    } catch (e) {
+      let m = e.message.replace(/^Transaction simulation failed: /, '');
+      if (/insufficient (lamports|funds)|prior credit/i.test(m + (e.logs || []).join(' '))) m = `not enough SOL in ${short(W.addr)} — fund the wallet first`;
+      throw new Error(m + (e.logs?.length ? ' — ' + e.logs.filter(l => /Error|failed/i.test(l)).slice(-2).join(' · ') : ''));
+    }
+
+    btn.textContent = 'confirming on-chain…';
+    let st = null;
+    for (let i = 0; i < 30; i++) {
+      await sleep(1800);
+      try {
+        const res = (await rpc('getSignatureStatuses', [[sig]])).value[0];
+        if (res) { st = res; if (res.confirmationStatus === 'confirmed' || res.confirmationStatus === 'finalized' || res.err) break; }
+      } catch {}
+    }
+    if (st?.err) throw new Error('tx failed on-chain: ' + JSON.stringify(st.err));
+
+    const rec = {
+      mint, name, sym, t: Date.now(), elapsed: Math.round((Date.now() - tStart) / 1000),
+      sig, wallet: W.addr, supply: v.whole, decimals: F.decimals,
+      net: NET_CFG.net, meta: F.meta, revoked: F.revoke, uri, thumb: F.imgThumb
+    };
+    const list = getLaunched(); list.unshift(rec);
+    try { localStorage.setItem(LAUNCHED_KEY, JSON.stringify(list.slice(0, 40))); } catch {}
+    if (F.vanity) { F.vanity = null; $('#vanResult').innerHTML = ''; $('#vanityStat').textContent = 'random keypair'; $('#vanClr').hidden = true; }
+    renderMine(); renderTape(); fetchBal();
+    showOk(rec, st);
+    resetForm();
+  } catch (e) {
+    setErr(e.message || String(e));
+  } finally {
+    busy = false;
+    btn.textContent = 'Launch';
+    updateLaunchBtn();
+  }
+};
+
+function showOk(rec, st) {
+  const dev = rec.net === 'devnet';
+  $('#okTitle').textContent = st ? `$${rec.sym} is live on-chain` : `$${rec.sym} submitted`;
+  $('#okSub').textContent = st
+    ? `${rec.name} · ${fmt(rec.supply, 0)} tokens minted to ${short(rec.wallet)} in ${rec.elapsed}s · ${rec.revoked ? 'mint & freeze revoked' : 'freeze revoked'}`
+    : `${rec.name} · submitted — check the transaction link to confirm finality.`;
+  $('#okMint').textContent = rec.mint + (dev ? '  (devnet)' : '');
+  $('#okLinks').innerHTML = `
+    <a href="https://solscan.io/token/${rec.mint}${dev ? '?cluster=devnet' : ''}" target="_blank" rel="noopener">Solscan</a>
+    ${dev ? '' : `<a href="https://rugcheck.xyz/tokens/${rec.mint}" target="_blank" rel="noopener">RugCheck</a>`}
+    ${dev ? '' : `<a href="https://dexscreener.com/solana/${rec.mint}" target="_blank" rel="noopener">DexScreener</a>`}
+    <a href="https://solscan.io/tx/${rec.sig}${dev ? '?cluster=devnet' : ''}" target="_blank" rel="noopener">Tx</a>
+    ${dev ? '' : `<a href="https://raydium.io/liquidity/create-pool/" target="_blank" rel="noopener">Add LP (Raydium)</a>`}
+    ${dev ? '' : `<a href="https://app.meteora.ag/pools/create" target="_blank" rel="noopener">Add LP (Meteora)</a>`}`;
+  $('#okCopy').onclick = async () => { await navigator.clipboard.writeText(rec.mint); $('#okCopy').textContent = 'copied ✓'; setTimeout(() => $('#okCopy').textContent = 'copy', 1500); };
+  $('#okModal').classList.add('open');
+}
+$('#okClose').onclick = () => $('#okModal').classList.remove('open');
+
+function resetForm() {
+  ['fName', 'fSym', 'fDesc', 'fX', 'fWeb', 'fTg'].forEach(id => { $('#' + id).value = ''; });
+  ['cName', 'cSym', 'cDesc', 'cX', 'cWeb', 'cTg'].forEach((cid, i) => { $('#' + cid).textContent = '0/' + [32, 10, 500, 120, 120, 120][i]; });
+  $$('#supSeg button').forEach(b => b.classList.remove('on'));
+  $('#supSeg button[data-sup="1000000000"]').classList.add('on');
+  $('#fSupply').value = '1000000000';
+  if (F.imgUrl) URL.revokeObjectURL(F.imgUrl);
+  F.img = null; F.imgUrl = ''; F.imgThumb = '';
+  $('#imgBtn').innerHTML = `<span class="ph" id="imgPh"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8.8" cy="8.8" r="1.7"/><path d="m21 15.5-4.5-4.5L6 21.5"/></svg><small>Add image<br>drop or paste</small></span><input type="file" id="imgFile" accept="image/*" hidden>`;
+  $('#imgFile').onchange = e => handleImageFile(e.target.files[0]);
+  setErr('');
+  updateSummaryLabels();
+  renderSupply();
+}
+
+/* ================= init ================= */
+applyNet();
+renderCost();
+renderMine();
+renderTape();
+updateSummaryLabels();
+fetchSolPrice();
+loadWallet();
+setInterval(renderTape, 60000);
+window.addEventListener('storage', e => { if (e.key === LAUNCHED_KEY) { renderMine(); renderTape(); } });
+</script>
+</body>
+</html>
