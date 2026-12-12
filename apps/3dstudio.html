@@ -1,0 +1,2230 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>3D-Druck Studio – Modelle, KI-Three.js-Generator & STL Export</title>
+  <style>
+    :root {
+      --bg-app: #0d1017; --bg-panel: #151923; --bg-card: #1c2230;
+      --bg-card-hover: #252d3f; --bg-input: #0f131b; --border: #2a3346;
+      --text: #e6edf7; --text-muted: #8b98b0; --accent: #f97316;
+      --accent-hover: #ea580c; --blue: #3b82f6; --purple: #8b5cf6;
+      --green: #10b981; --red: #ef4444; --radius: 10px;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; background: var(--bg-app); color: var(--text);
+      font-family: var(--font); overflow: hidden; font-size: 13px;
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-thumb { background: #333d54; border-radius: 3px; }
+
+    .app-shell {
+      display: grid; grid-template-rows: 52px 1fr;
+      grid-template-columns: 310px 1fr 335px; height: 100vh; width: 100vw;
+    }
+    .topbar {
+      grid-column: 1 / -1; background: var(--bg-panel);
+      border-bottom: 1px solid var(--border); display: flex;
+      align-items: center; justify-content: space-between; padding: 0 14px; gap: 10px; z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; }
+    .brand-badge {
+      background: linear-gradient(135deg, #f97316, #fb923c); color: #fff;
+      width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-weight: 800;
+    }
+    .brand small {
+      color: var(--text-muted); font-size: 11px; background: var(--bg-card);
+      padding: 2px 8px; border-radius: 99px; border: 1px solid var(--border);
+    }
+    .topbar-controls { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+    .select-dark, .input-dark, .textarea-dark {
+      background: var(--bg-input); color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 6px 9px; font-size: 12px; outline: none; font-family: inherit;
+    }
+    .select-dark:focus, .input-dark:focus, .textarea-dark:focus { border-color: var(--accent); }
+
+    .btn {
+      background: var(--bg-card); color: var(--text); border: 1px solid var(--border);
+      border-radius: 7px; padding: 6px 10px; font-size: 12px; font-weight: 600;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: 0.15s; white-space: nowrap;
+    }
+    .btn:hover { background: var(--bg-card-hover); border-color: #42506d; }
+    .btn.active { background: rgba(249, 115, 22, 0.18); border-color: var(--accent); color: #ffb380; }
+    .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-purple { background: linear-gradient(135deg, #7c3aed, #6366f1); border-color: #8b5cf6; color: #fff; }
+    .btn-purple:hover { filter: brightness(1.1); }
+    .btn-green { background: var(--green); border-color: var(--green); color: #052e16; font-weight: 700; }
+    .btn-green:hover { background: #059669; color: #fff; }
+    .btn-sm { padding: 4px 8px; font-size: 11px; }
+
+    .sidebar-left, .sidebar-right {
+      background: var(--bg-panel); display: flex; flex-direction: column; overflow: hidden; z-index: 10;
+    }
+    .sidebar-left { border-right: 1px solid var(--border); }
+    .sidebar-right { border-left: 1px solid var(--border); }
+
+    .panel-header { padding: 11px 12px; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; }
+    .search-box { position: relative; display: flex; align-items: center; }
+    .search-box input {
+      width: 100%; padding: 7px 10px 7px 28px; background: var(--bg-input);
+      border: 1px solid var(--border); border-radius: 8px; color: var(--text); font-size: 12px; outline: none;
+    }
+    .search-box input:focus { border-color: var(--accent); }
+    .search-icon { position: absolute; left: 9px; color: var(--text-muted); font-size: 12px; pointer-events: none; }
+
+    .cat-pills { display: flex; gap: 4px; flex-wrap: wrap; }
+    .cat-pill {
+      font-size: 11px; padding: 3px 8px; border-radius: 99px; background: var(--bg-card);
+      border: 1px solid var(--border); color: var(--text-muted); cursor: pointer;
+    }
+    .cat-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+    .cat-pill[data-cat="custom"].active { background: var(--purple); border-color: var(--purple); }
+
+    .catalog-list {
+      flex: 1; overflow-y: auto; padding: 10px; display: grid;
+      grid-template-columns: 1fr 1fr; gap: 8px; align-content: start;
+    }
+    .create-custom-cta {
+      grid-column: 1 / -1;
+      background: linear-gradient(135deg, rgba(124, 58, 237, 0.2), rgba(59, 130, 246, 0.14));
+      border: 1px dashed #8b5cf6; border-radius: var(--radius); padding: 9px 11px;
+      cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    }
+    .create-custom-cta:hover { background: linear-gradient(135deg, rgba(124, 58, 237, 0.3), rgba(59, 130, 246, 0.22)); }
+
+    .model-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 9px; cursor: pointer; transition: 0.15s; display: flex; flex-direction: column; gap: 5px;
+    }
+    .model-card:hover { background: var(--bg-card-hover); border-color: #4a5878; }
+    .model-card.selected { border-color: var(--accent); background: rgba(249, 115, 22, 0.12); }
+    .model-card.is-custom { border-color: rgba(139, 92, 246, 0.5); }
+    .model-card-top { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+    .model-icon { font-size: 18px; width: 28px; height: 28px; border-radius: 7px; background: rgba(255,255,255,0.05); display: grid; place-items: center; }
+    .model-card-actions { display: flex; gap: 3px; }
+    .mini-btn {
+      width: 21px; height: 21px; border-radius: 5px; border: 1px solid var(--border);
+      background: var(--bg-panel); color: var(--text-muted); font-weight: 700; cursor: pointer; display: grid; place-items: center; font-size: 11px;
+    }
+    .mini-btn:hover { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .mini-btn.edit:hover { background: var(--purple); border-color: var(--purple); }
+    .mini-btn.del:hover { background: var(--red); border-color: var(--red); }
+    .model-name { font-weight: 600; font-size: 12px; line-height: 1.2; }
+    .model-cat { font-size: 10px; color: var(--text-muted); }
+
+    .viewport-wrap { position: relative; background: radial-gradient(circle at 50% 45%, #1c2231 0%, #0d1017 100%); overflow: hidden; }
+    #canvas-container { width: 100%; height: 100%; }
+    canvas { display: block; outline: none; }
+
+    .vp-top-bar, .vp-bottom-bar {
+      position: absolute; left: 12px; right: 12px; display: flex; justify-content: space-between;
+      pointer-events: none; gap: 8px; z-index: 5;
+    }
+    .vp-top-bar { top: 12px; align-items: flex-start; }
+    .vp-bottom-bar { bottom: 12px; align-items: flex-end; }
+    .vp-group {
+      display: flex; gap: 5px; flex-wrap: wrap; background: rgba(21, 25, 35, 0.86);
+      backdrop-filter: blur(8px); padding: 5px; border-radius: 9px; border: 1px solid var(--border); pointer-events: auto;
+    }
+    .bed-objects-bar {
+      background: rgba(21, 25, 35, 0.88); backdrop-filter: blur(8px); border: 1px solid var(--border);
+      border-radius: 9px; padding: 5px 8px; display: flex; align-items: center; gap: 6px;
+      max-width: 65%; overflow-x: auto; pointer-events: auto;
+    }
+    .bed-chip {
+      display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: var(--bg-card);
+      border: 1px solid var(--border); border-radius: 6px; font-size: 11px; cursor: pointer; white-space: nowrap;
+    }
+    .bed-chip.active { border-color: var(--accent); background: rgba(249, 115, 22, 0.18); color: #ffd0b0; }
+    .bed-chip-del:hover { color: var(--red); }
+
+    .slice-control {
+      position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
+      background: rgba(21, 25, 35, 0.88); border: 1px solid var(--border); border-radius: 10px;
+      padding: 9px 7px; display: flex; flex-direction: column; align-items: center; gap: 7px; z-index: 6;
+    }
+    .slice-control label { font-size: 10px; color: var(--text-muted); text-align: center; font-weight: 600; }
+    .slice-slider { writing-mode: vertical-lr; direction: rtl; width: 20px; height: 170px; accent-color: var(--accent); cursor: pointer; }
+    .slice-val { font-size: 11px; font-weight: 700; color: var(--accent); }
+
+    .drop-overlay {
+      position: absolute; inset: 0; background: rgba(249, 115, 22, 0.15); border: 3px dashed var(--accent);
+      display: none; place-items: center; z-index: 30; pointer-events: none;
+    }
+    .drop-overlay.visible { display: grid; }
+    .drop-box { background: var(--bg-panel); padding: 22px 32px; border-radius: 12px; border: 1px solid var(--accent); font-size: 15px; font-weight: 700; }
+
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--border); background: var(--bg-input); }
+    .tab-btn {
+      padding: 10px 4px; background: transparent; border: none; border-bottom: 2px solid transparent;
+      color: var(--text-muted); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--bg-panel); }
+    .tab-content { flex: 1; overflow-y: auto; padding: 12px; display: none; flex-direction: column; gap: 12px; }
+    .tab-content.active { display: flex; }
+
+    .section-card { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 11px; display: flex; flex-direction: column; gap: 9px; }
+    .section-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-muted); font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+
+    .param-row { display: flex; flex-direction: column; gap: 4px; }
+    .param-header { display: flex; justify-content: space-between; font-size: 12px; }
+    .param-val { color: var(--accent); font-weight: 600; }
+    input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .num-field { display: flex; flex-direction: column; gap: 3px; }
+    .num-field label { font-size: 10px; color: var(--text-muted); }
+    .num-field input {
+      width: 100%; background: var(--bg-input); border: 1px solid var(--border);
+      border-radius: 6px; color: var(--text); padding: 5px 6px; font-size: 12px;
+    }
+    .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+    .stat-box { background: var(--bg-input); border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; }
+    .stat-label { font-size: 10px; color: var(--text-muted); }
+    .stat-value { font-size: 13px; font-weight: 700; margin-top: 2px; }
+
+    .swatch-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .swatch { width: 22px; height: 22px; border-radius: 6px; border: 2px solid transparent; cursor: pointer; }
+    .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+
+    .export-footer { border-top: 1px solid var(--border); padding: 11px 12px; background: var(--bg-input); display: flex; flex-direction: column; gap: 7px; }
+    .badge-warn { background: rgba(239, 68, 68, 0.15); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); padding: 6px 8px; border-radius: 6px; font-size: 11px; }
+    .badge-ok { background: rgba(16, 185, 129, 0.15); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.35); padding: 6px 8px; border-radius: 6px; font-size: 11px; }
+
+    /* MODAL FOR CUSTOM / LLM THREE.JS BUILDER */
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(5, 7, 11, 0.78); backdrop-filter: blur(5px);
+      display: none; place-items: center; z-index: 50; padding: 16px;
+    }
+    .modal-backdrop.open { display: grid; }
+    .modal-window {
+      width: min(1080px, 96vw); height: min(88vh, 780px); background: var(--bg-panel);
+      border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+    }
+    .modal-header {
+      padding: 13px 18px; border-bottom: 1px solid var(--border); display: flex;
+      justify-content: space-between; align-items: center; background: var(--bg-card);
+    }
+    .modal-body {
+      flex: 1; display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; padding: 14px; overflow-y: auto;
+    }
+    .modal-col { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+    .code-area {
+      flex: 1; width: 100%; min-height: 220px; background: #090c12; color: #c7d5f0;
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+      font-family: var(--mono); font-size: 11.5px; line-height: 1.45; resize: none; outline: none;
+    }
+    .code-area:focus { border-color: var(--purple); }
+    .error-box {
+      display: none; background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red);
+      color: #fca5a5; padding: 8px 10px; border-radius: 7px; font-family: var(--mono); font-size: 11px; white-space: pre-wrap;
+    }
+    .error-box.show { display: block; }
+    .modal-footer {
+      padding: 12px 18px; border-top: 1px solid var(--border); display: flex;
+      justify-content: space-between; align-items: center; background: var(--bg-input); gap: 10px;
+    }
+
+    .toast {
+      position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(20px);
+      background: #1e293b; color: #fff; border: 1px solid var(--accent); padding: 9px 16px;
+      border-radius: 9px; font-weight: 600; opacity: 0; pointer-events: none; transition: 0.22s; z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (max-width: 960px) {
+      .app-shell { grid-template-columns: 1fr; grid-template-rows: 52px 240px 380px 320px; overflow-y: auto; height: auto; }
+      .modal-body { grid-template-columns: 1fr; }
+    }
+  </style>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+
+<div class="app-shell">
+  <!-- HEADER -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-badge">3D</div>
+      <div>3D-Druck Studio <small id="model-count-badge">Modelle</small></div>
+    </div>
+
+    <div class="topbar-controls">
+      <button class="btn btn-purple" id="btn-open-studio" title="Eigenes Three.js Modell schreiben oder per KI Pre-Prompt generieren">
+        🤖 Eigenes / KI-Modell
+      </button>
+      <select id="printer-select" class="select-dark" title="Druckbettgröße">
+        <option value="256,256">Bambu X1C / P1S (256×256)</option>
+        <option value="220,220" selected>Ender 3 / Standard (220×220)</option>
+        <option value="250,210">Prusa MK4 (250×210)</option>
+        <option value="180,180">A1 Mini (180×180)</option>
+        <option value="350,350">Voron 350 (350×350)</option>
+      </select>
+      <label class="btn" title="STL-Datei importieren">
+        📂 STL öffnen
+        <input type="file" id="stl-upload-input" accept=".stl" multiple style="display:none;" />
+      </label>
+      <button class="btn" id="btn-auto-arrange">🧩 Anordnen</button>
+      <button class="btn" id="btn-clear-bed">🗑️ Leeren</button>
+    </div>
+  </header>
+
+  <!-- LEFT: CATALOG -->
+  <aside class="sidebar-left">
+    <div class="panel-header">
+      <div class="search-box">
+        <span class="search-icon">🔍</span>
+        <input type="text" id="search-input" placeholder="Modell suchen..." />
+      </div>
+      <div class="cat-pills">
+        <span class="cat-pill active" data-cat="all">Alle</span>
+        <span class="cat-pill" data-cat="custom">✨ Meine / KI</span>
+        <span class="cat-pill" data-cat="alltag">Alltag</span>
+        <span class="cat-pill" data-cat="werkstatt">Werkstatt</span>
+        <span class="cat-pill" data-cat="mechanik">Mechanik</span>
+        <span class="cat-pill" data-cat="deko">Deko</span>
+        <span class="cat-pill" data-cat="spiele">Spiele</span>
+      </div>
+    </div>
+    <div class="catalog-list" id="catalog-list"></div>
+  </aside>
+
+  <!-- CENTER: 3D VIEWPORT -->
+  <main class="viewport-wrap" id="viewport-wrap">
+    <div id="canvas-container"></div>
+
+    <div class="vp-top-bar">
+      <div class="vp-group">
+        <button class="btn btn-sm active" id="gizmo-none">🖱️ Ansicht</button>
+        <button class="btn btn-sm" id="gizmo-translate" title="Taste G">✥ Bewegen</button>
+        <button class="btn btn-sm" id="gizmo-rotate" title="Taste R">↻ Drehen</button>
+        <button class="btn btn-sm" id="gizmo-scale" title="Taste S">⤢ Skalieren</button>
+      </div>
+      <div class="vp-group">
+        <button class="btn btn-sm" id="btn-drop-bed" title="Taste F">⬇ Z=0</button>
+        <button class="btn btn-sm" id="btn-center-bed">⌖ Mitte</button>
+        <button class="btn btn-sm" id="btn-duplicate">⧉ Duplizieren</button>
+      </div>
+      <div class="vp-group">
+        <button class="btn btn-sm active" id="view-solid">Solid</button>
+        <button class="btn btn-sm" id="view-wire">Gitter</button>
+        <button class="btn btn-sm" id="view-xray">Röntgen</button>
+        <button class="btn btn-sm" id="view-overhang">⚠️ Überhang</button>
+      </div>
+    </div>
+
+    <div class="slice-control">
+      <label>Schnitt<br>Z-Höhe</label>
+      <input type="range" id="slice-slider" class="slice-slider" min="0" max="100" value="100" step="0.5" />
+      <span class="slice-val" id="slice-val">MAX</span>
+    </div>
+
+    <div class="vp-bottom-bar">
+      <div class="bed-objects-bar" id="bed-objects-bar">
+        <span style="color:var(--text-muted); font-size:11px;">Druckbett leer</span>
+      </div>
+      <div class="vp-group">
+        <button class="btn btn-sm" id="cam-iso">Iso</button>
+        <button class="btn btn-sm" id="cam-top">Oben</button>
+        <button class="btn btn-sm" id="cam-front">Vorne</button>
+        <button class="btn btn-sm" id="cam-side">Seite</button>
+      </div>
+    </div>
+
+    <div class="drop-overlay" id="drop-overlay">
+      <div class="drop-box">📥 STL-Datei hier ablegen</div>
+    </div>
+  </main>
+
+  <!-- RIGHT: INSPECTOR -->
+  <aside class="sidebar-right">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="params">⚙️ Parameter</button>
+      <button class="tab-btn" data-tab="transform">📐 Transform</button>
+      <button class="tab-btn" data-tab="stats">📊 Druck-Check</button>
+    </div>
+
+    <div class="tab-content active" id="tab-params">
+      <div class="section-card">
+        <div class="section-title">
+          <span id="active-model-title">Kein Modell</span>
+          <div style="display:flex; gap:4px;">
+            <button class="btn btn-sm" id="btn-edit-custom-active" style="display:none; color:#c4b5fd;">✏️ Code</button>
+            <button class="btn btn-sm" id="btn-reset-params">↺ Reset</button>
+          </div>
+        </div>
+        <div id="active-model-desc" style="font-size:11px; color:var(--text-muted); line-height:1.4;"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Modell-Parameter (Live)</div>
+        <div id="params-fields" style="display:flex; flex-direction:column; gap:10px;"></div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Filament-Farbe</div>
+        <div class="swatch-row">
+          <div class="swatch active" data-color="#f97316" style="background:#f97316"></div>
+          <div class="swatch" data-color="#10b981" style="background:#10b981"></div>
+          <div class="swatch" data-color="#3b82f6" style="background:#3b82f6"></div>
+          <div class="swatch" data-color="#e2e8f0" style="background:#e2e8f0"></div>
+          <div class="swatch" data-color="#334155" style="background:#334155"></div>
+          <div class="swatch" data-color="#eab308" style="background:#eab308"></div>
+          <div class="swatch" data-color="#ef4444" style="background:#ef4444"></div>
+          <div class="swatch" data-color="#8b5cf6" style="background:#8b5cf6"></div>
+          <input type="color" id="custom-color-picker" value="#f97316" style="width:24px;height:24px;border:none;background:none;cursor:pointer;" />
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-transform">
+      <div class="section-card">
+        <div class="section-title">Position (mm)</div>
+        <div class="grid-3">
+          <div class="num-field"><label>X</label><input type="number" id="tf-pos-x" step="1"></div>
+          <div class="num-field"><label>Y</label><input type="number" id="tf-pos-y" step="1"></div>
+          <div class="num-field"><label>Z</label><input type="number" id="tf-pos-z" step="0.5"></div>
+        </div>
+      </div>
+      <div class="section-card">
+        <div class="section-title">Rotation (°)</div>
+        <div class="grid-3">
+          <div class="num-field"><label>Rot X</label><input type="number" id="tf-rot-x" step="15"></div>
+          <div class="num-field"><label>Rot Y</label><input type="number" id="tf-rot-y" step="15"></div>
+          <div class="num-field"><label>Rot Z</label><input type="number" id="tf-rot-z" step="15"></div>
+        </div>
+        <div class="grid-3">
+          <button class="btn btn-sm" id="rot-x-90">X +90°</button>
+          <button class="btn btn-sm" id="rot-y-90">Y +90°</button>
+          <button class="btn btn-sm" id="rot-z-90">Z +90°</button>
+        </div>
+      </div>
+      <div class="section-card">
+        <div class="section-title">
+          <span>Skalierung (%)</span>
+          <label style="font-size:11px; text-transform:none;"><input type="checkbox" id="tf-uniform" checked> Gleichmäßig</label>
+        </div>
+        <div class="grid-3">
+          <div class="num-field"><label>X %</label><input type="number" id="tf-scl-x" step="5"></div>
+          <div class="num-field"><label>Y %</label><input type="number" id="tf-scl-y" step="5"></div>
+          <div class="num-field"><label>Z %</label><input type="number" id="tf-scl-z" step="5"></div>
+        </div>
+        <div class="grid-3">
+          <button class="btn btn-sm" id="scl-50">50%</button>
+          <button class="btn btn-sm" id="scl-100">100%</button>
+          <button class="btn btn-sm" id="scl-150">150%</button>
+        </div>
+      </div>
+      <div class="section-card">
+        <div class="section-title">Spiegeln</div>
+        <div class="grid-3">
+          <button class="btn btn-sm" id="mirror-x">⇄ X</button>
+          <button class="btn btn-sm" id="mirror-y">⇅ Y</button>
+          <button class="btn btn-sm" id="mirror-z">⇵ Z</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="tab-content" id="tab-stats">
+      <div class="section-card">
+        <div class="section-title">Netz & Druckbarkeit</div>
+        <div class="stat-grid">
+          <div class="stat-box"><div class="stat-label">Größe (X×Y×Z)</div><div class="stat-value" id="stat-dims" style="font-size:11.5px;">-</div></div>
+          <div class="stat-box"><div class="stat-label">Volumen</div><div class="stat-value" id="stat-vol">-</div></div>
+          <div class="stat-box"><div class="stat-label">Dreiecke</div><div class="stat-value" id="stat-tris">-</div></div>
+          <div class="stat-box"><div class="stat-label">Überhang (>45°)</div><div class="stat-value" id="stat-overhang">-</div></div>
+        </div>
+        <div id="overhang-advice" class="badge-ok">Bereit.</div>
+      </div>
+
+      <div class="section-card">
+        <div class="section-title">Schätzung (Filament & Zeit)</div>
+        <div class="grid-2">
+          <div class="num-field">
+            <label>Material</label>
+            <select id="mat-select" class="select-dark">
+              <option value="1.24" selected>PLA (1.24 g/cm³)</option>
+              <option value="1.27">PETG (1.27 g/cm³)</option>
+              <option value="1.04">ABS / ASA (1.04)</option>
+              <option value="1.21">TPU (1.21 g/cm³)</option>
+            </select>
+          </div>
+          <div class="num-field"><label>Preis (€/kg)</label><input type="number" id="mat-price" value="22" min="5" max="150"></div>
+        </div>
+        <div class="param-row">
+          <div class="param-header"><span>Infill</span><span class="param-val" id="infill-val">20%</span></div>
+          <input type="range" id="infill-slider" min="0" max="100" step="5" value="20">
+        </div>
+        <div class="stat-grid">
+          <div class="stat-box"><div class="stat-label">Gewicht</div><div class="stat-value" id="stat-weight">-</div></div>
+          <div class="stat-box"><div class="stat-label">Länge (1.75mm)</div><div class="stat-value" id="stat-length">-</div></div>
+          <div class="stat-box"><div class="stat-label">Druckzeit (~)</div><div class="stat-value" id="stat-time">-</div></div>
+          <div class="stat-box"><div class="stat-label">Kosten (~)</div><div class="stat-value" id="stat-cost">-</div></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="export-footer">
+      <div style="display:flex; justify-content:space-between; font-size:11px; color:var(--text-muted);">
+        <span>1 Einheit = 1 mm</span>
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer; color:var(--text);">
+          <input type="checkbox" id="export-ascii"> ASCII STL
+        </label>
+      </div>
+      <div class="grid-2">
+        <button class="btn btn-primary" id="btn-export-selected" style="justify-content:center; padding:9px;">⬇ Auswahl (.STL)</button>
+        <button class="btn btn-green" id="btn-export-all" style="justify-content:center; padding:9px;">⬇ Alles (.STL)</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<!-- MODAL: CUSTOM THREE.JS MODEL & LLM PRE-PROMPT -->
+<div class="modal-backdrop" id="custom-modal">
+  <div class="modal-window">
+    <div class="modal-header">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <span style="font-size:18px;">🤖</span>
+        <div>
+          <div style="font-weight:700; font-size:14px;">Eigenes Three.js 3D-Modell & LLM Pre-Prompt Studio</div>
+          <div style="font-size:11px; color:var(--text-muted);">Kopiere den Three.js Pre-Prompt für ChatGPT/Claude/Gemini und füge die Antwort rechts ein.</div>
+        </div>
+      </div>
+      <button class="btn btn-sm" id="btn-close-modal">✕ Schließen</button>
+    </div>
+
+    <div class="modal-body">
+      <!-- LEFT COLUMN: PRE-PROMPT GENERATOR -->
+      <div class="modal-col">
+        <div class="section-title">
+          <span>1. Pre-Prompt für LLM (sagt der KI wie sie Three.js schreiben muss)</span>
+        </div>
+        <div style="display:flex; gap:6px;">
+          <input type="text" id="llm-idea-input" class="input-dark" style="flex:1;"
+                 placeholder="Optional: Deine Idee z.B. 'Wandhalter für Nintendo Switch'..." />
+          <button class="btn btn-purple" id="btn-copy-preprompt">📋 Pre-Prompt kopieren</button>
+        </div>
+        <textarea id="preprompt-preview" class="code-area" readonly></textarea>
+      </div>
+
+      <!-- RIGHT COLUMN: CODE EDITOR -->
+      <div class="modal-col">
+        <div class="section-title">
+          <span>2. Three.js Modell-Code (einfügen oder selbst schreiben)</span>
+          <button class="btn btn-sm" id="btn-load-example">📄 Beispiel laden</button>
+        </div>
+        <textarea id="custom-code-editor" class="code-area" spellcheck="false"></textarea>
+        <div id="custom-error-box" class="error-box"></div>
+      </div>
+    </div>
+
+    <div class="modal-footer">
+      <div style="font-size:11px; color:var(--text-muted);">
+        Unterstützt: <code>THREE</code>, <code>BufferGeometryUtils.mergeGeometries</code>, <code>TextGeometry</code> (<code>font</code>), Rückgabe als <code>THREE.Group</code> oder <code>THREE.BufferGeometry</code>.
+      </div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="btn-test-custom">▶ Live testen (auf Bett)</button>
+        <button class="btn btn-purple" id="btn-save-custom">💾 Speichern & ins Bett legen</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { FontLoader } from 'three/addons/loaders/FontLoader.js';
+import { TextGeometry } from 'three/addons/geometries/TextGeometry.js';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+
+THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+
+const STORAGE_KEY = '3d_druck_studio_custom_models_v1';
+
+const state = {
+  bedWidth: 220,
+  bedDepth: 220,
+  objects: [],
+  selectedId: null,
+  viewMode: 'solid',
+  activeColor: '#f97316',
+  category: 'all',
+  search: '',
+  font: null,
+  nextId: 1,
+  editingCustomId: null
+};
+
+// ============================================================================
+// GEOMETRY HELPERS (Z-UP, WATERTIGHT-FRIENDLY)
+// ============================================================================
+function toCleanNonIndexed(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.deleteAttribute('uv');
+  g.deleteAttribute('uv1');
+  g.deleteAttribute('color');
+  g.computeVertexNormals();
+  return g;
+}
+
+function mergeGeos(geos) {
+  const cleaned = geos.filter(Boolean).map(toCleanNonIndexed);
+  if (cleaned.length === 0) return new THREE.BoxGeometry(10, 10, 10);
+  if (cleaned.length === 1) return cleaned[0];
+  let totalVerts = 0;
+  for (const g of cleaned) totalVerts += g.attributes.position.count;
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  let offset = 0;
+  for (const g of cleaned) {
+    positions.set(g.attributes.position.array, offset);
+    normals.set(g.attributes.normal.array, offset);
+    offset += g.attributes.position.array.length;
+    g.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function dropGeoToBed(geo, centerXY = true) {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  geo.translate(
+    centerXY ? -(bb.min.x + bb.max.x) / 2 : 0,
+    centerXY ? -(bb.min.y + bb.max.y) / 2 : 0,
+    -bb.min.z
+  );
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+function makeBox(w, d, h, cx = 0, cy = 0, cz = null) {
+  const g = new THREE.BoxGeometry(w, d, h);
+  g.translate(cx, cy, cz === null ? h / 2 : cz);
+  return g;
+}
+function makeCyl(rT, rB, h, segs = 36, cx = 0, cy = 0, cz = null) {
+  const g = new THREE.CylinderGeometry(rT, rB, h, segs);
+  g.rotateX(Math.PI / 2);
+  g.translate(cx, cy, cz === null ? h / 2 : cz);
+  return g;
+}
+function makeExtrude(shape, depth, bevel = 0, steps = 1) {
+  return new THREE.ExtrudeGeometry(shape, {
+    depth, steps, bevelEnabled: bevel > 0, bevelThickness: bevel,
+    bevelSize: bevel, bevelSegments: 2, curveSegments: 24
+  });
+}
+function makeRoundedRectShape(w, h, r) {
+  const s = new THREE.Shape(), x = -w / 2, y = -h / 2;
+  r = Math.min(r, w / 2 - 0.01, h / 2 - 0.01);
+  s.moveTo(x + r, y); s.lineTo(x + w - r, y); s.quadraticCurveTo(x + w, y, x + w, y + r);
+  s.lineTo(x + w, y + h - r); s.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  s.lineTo(x + r, y + h); s.quadraticCurveTo(x, y + h, x, y + h - r);
+  s.lineTo(x, y + r); s.quadraticCurveTo(x, y, x + r, y);
+  return s;
+}
+function makePolyShape(radius, sides) {
+  const s = new THREE.Shape();
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2;
+    const x = Math.cos(a) * radius, y = Math.sin(a) * radius;
+    if (i === 0) s.moveTo(x, y); else s.lineTo(x, y);
+  }
+  s.closePath();
+  return s;
+}
+function makeCirclePath(r, cx = 0, cy = 0, ccw = false) {
+  const p = new THREE.Path();
+  p.absarc(cx, cy, r, 0, Math.PI * 2, ccw);
+  return p;
+}
+function makeLatheZ(pts, segs = 48) {
+  const g = new THREE.LatheGeometry(pts.map(([r, z]) => new THREE.Vector2(Math.max(0.0001, r), z)), segs);
+  g.rotateX(Math.PI / 2);
+  return g;
+}
+function buildThreadedCylinder(rCore, depth, pitch, height, radialSegs = 44, isInternal = false) {
+  const zSteps = Math.max(16, Math.round((height / pitch) * 14));
+  const verts = [], idx = [];
+  const prof = (ph) => {
+    const t = ((ph % 1) + 1) % 1;
+    if (t < 0.15) return 0;
+    if (t < 0.4) return (t - 0.15) / 0.25;
+    if (t < 0.6) return 1;
+    if (t < 0.85) return 1 - (t - 0.6) / 0.25;
+    return 0;
+  };
+  for (let iz = 0; iz <= zSteps; iz++) {
+    const z = (iz / zSteps) * height;
+    const fade = Math.min(1, z / (pitch * 0.6), (height - z) / (pitch * 0.6));
+    for (let ir = 0; ir <= radialSegs; ir++) {
+      const th = (ir / radialSegs) * Math.PI * 2;
+      const pr = prof((z / pitch) - (th / (Math.PI * 2))) * fade;
+      const r = isInternal ? rCore + depth * (1 - pr) : rCore + depth * pr;
+      verts.push(Math.cos(th) * r, Math.sin(th) * r, z);
+    }
+  }
+  const stride = radialSegs + 1;
+  for (let iz = 0; iz < zSteps; iz++) {
+    for (let ir = 0; ir < radialSegs; ir++) {
+      const a = iz * stride + ir, b = a + 1, c = (iz + 1) * stride + ir, d = c + 1;
+      if (!isInternal) idx.push(a, b, d, a, d, c); else idx.push(a, d, b, a, c, d);
+    }
+  }
+  if (!isInternal) {
+    const bc = verts.length / 3; verts.push(0, 0, 0);
+    const tc = verts.length / 3; verts.push(0, 0, height);
+    for (let ir = 0; ir < radialSegs; ir++) {
+      idx.push(bc, ir + 1, ir);
+      const tr = zSteps * stride;
+      idx.push(tc, tr + ir, tr + ir + 1);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.setIndex(idx);
+  return toCleanNonIndexed(g);
+}
+function makeGearShape(teeth, mod, boreR) {
+  const pitchR = (teeth * mod) / 2;
+  const outerR = pitchR + mod * 0.95;
+  const rootR = Math.max(boreR + 2, pitchR - mod * 1.15);
+  const s = new THREE.Shape(), step = (Math.PI * 2) / teeth;
+  for (let i = 0; i < teeth; i++) {
+    const b = i * step;
+    const pts = [
+      [b, rootR], [b + step * 0.16, rootR], [b + step * 0.30, outerR],
+      [b + step * 0.48, outerR], [b + step * 0.62, rootR], [b + step * 0.78, rootR]
+    ];
+    pts.forEach(([a, r], k) => {
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (i === 0 && k === 0) s.moveTo(x, y); else s.lineTo(x, y);
+    });
+  }
+  s.closePath();
+  if (boreR > 0.5) s.holes.push(makeCirclePath(boreR, 0, 0, true));
+  return s;
+}
+
+// ============================================================================
+// BUILT-IN 3D PRINTABLE CATALOG (30 MODELS)
+// ============================================================================
+const BUILTIN_CATALOG = [
+  {
+    id: 'phone-stand', name: 'Handy-Ständer', cat: 'alltag', icon: '📱',
+    desc: 'Stabiler Ständer aus einem Stück, ohne Supports druckbar.',
+    params: [
+      { key: 'width', label: 'Breite (mm)', min: 45, max: 110, step: 5, def: 70 },
+      { key: 'height', label: 'Rückenhöhe (mm)', min: 65, max: 140, step: 5, def: 95 },
+      { key: 'angle', label: 'Neigung (°)', min: 50, max: 80, step: 2, def: 65 },
+      { key: 'thickness', label: 'Stärke (mm)', min: 3, max: 8, step: 0.5, def: 4.5 },
+      { key: 'slot', label: 'Handy-Dicke (mm)', min: 10, max: 20, step: 1, def: 14 }
+    ],
+    build(p) {
+      const rad = (p.angle * Math.PI) / 180, t = p.thickness, backX = p.height * 0.52;
+      const topX = backX - Math.cos(rad) * p.height, topY = t + Math.sin(rad) * p.height, frontX = backX + p.slot + t;
+      const s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(frontX, 0); s.lineTo(frontX, 16); s.lineTo(frontX - t, 16);
+      s.lineTo(frontX - t, t); s.lineTo(backX + t / Math.sin(rad), t);
+      s.lineTo(topX + t * Math.sin(rad), topY); s.lineTo(topX, topY - t * Math.cos(rad));
+      s.lineTo(backX - 2, t); s.lineTo(0, t); s.closePath();
+      const g = makeExtrude(s, p.width, 0.4); g.rotateX(Math.PI / 2); return dropGeoToBed(g);
+    }
+  },
+  {
+    id: 'headphone-hook', name: 'Kopfhörer-Halter', cat: 'alltag', icon: '🎧',
+    desc: 'Tischklemme & Ablage für Over-Ear Kopfhörer.',
+    params: [
+      { key: 'desk', label: 'Tischdicke (mm)', min: 15, max: 50, step: 1, def: 28 },
+      { key: 'width', label: 'Breite (mm)', min: 25, max: 60, step: 5, def: 38 },
+      { key: 'hookLen', label: 'Ablage (mm)', min: 35, max: 80, step: 5, def: 52 },
+      { key: 'thick', label: 'Stärke (mm)', min: 4, max: 10, step: 1, def: 6 }
+    ],
+    build(p) {
+      const t = p.thick, d = p.desk, arm = 36, hl = p.hookLen, s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(arm + t, 0); s.lineTo(arm + t, d + 2 * t);
+      s.lineTo(-hl - t, d + 2 * t); s.lineTo(-hl - t, d + 2 * t + 14); s.lineTo(-hl, d + 2 * t + 14);
+      s.lineTo(-hl, d + t); s.lineTo(arm, d + t); s.lineTo(arm, t); s.lineTo(0, t); s.closePath();
+      return dropGeoToBed(makeExtrude(s, p.width, 0.5));
+    }
+  },
+  {
+    id: 'cable-comb', name: 'Kabel-Organizer', cat: 'alltag', icon: '🔌',
+    desc: 'Tischkamm für USB- und Ladekabel.',
+    params: [
+      { key: 'slots', label: 'Slots', min: 2, max: 8, step: 1, def: 5 },
+      { key: 'cableD', label: 'Kabel-Ø (mm)', min: 3.5, max: 8, step: 0.5, def: 5 },
+      { key: 'height', label: 'Höhe (mm)', min: 10, max: 30, step: 2, def: 16 }
+    ],
+    build(p) {
+      const pitch = p.cableD + 6.5, len = p.slots * pitch + 8, depth = p.cableD + 14;
+      const startX = -((p.slots - 1) * pitch) / 2, geos = [makeBox(len, 8, p.height, 0, -depth / 2 + 4)];
+      const prongW = pitch - p.cableD;
+      for (let i = 0; i <= p.slots; i++) {
+        geos.push(makeBox(prongW, depth - 6, p.height, startX - pitch / 2 + i * pitch, 1));
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'sd-holder', name: 'SD & MicroSD Halter', cat: 'alltag', icon: '💾',
+    desc: 'Organizer für SD- und MicroSD-Karten.',
+    params: [
+      { key: 'sdCount', label: 'SD-Slots', min: 1, max: 8, step: 1, def: 4 },
+      { key: 'msdCount', label: 'MicroSD-Slots', min: 1, max: 10, step: 1, def: 5 },
+      { key: 'height', label: 'Höhe (mm)', min: 10, max: 22, step: 1, def: 14 }
+    ],
+    build(p) {
+      const w = Math.max(p.sdCount * 28, p.msdCount * 15) + 12, d = 30, s = makeRoundedRectShape(w, d, 4);
+      const sdStart = -((p.sdCount - 1) * 28) / 2, msdStart = -((p.msdCount - 1) * 15) / 2;
+      for (let i = 0; i < p.sdCount; i++) {
+        const cx = sdStart + i * 28, h = new THREE.Path();
+        h.moveTo(cx - 12.4, 4); h.lineTo(cx + 12.4, 4); h.lineTo(cx + 12.4, 7.2); h.lineTo(cx - 12.4, 7.2); h.closePath();
+        s.holes.push(h);
+      }
+      for (let i = 0; i < p.msdCount; i++) {
+        const cx = msdStart + i * 15, h = new THREE.Path();
+        h.moveTo(cx - 6, -7.2); h.lineTo(cx + 6, -7.2); h.lineTo(cx + 6, -5.2); h.lineTo(cx - 6, -5.2); h.closePath();
+        s.holes.push(h);
+      }
+      const walls = makeExtrude(s, p.height - 3, 0.3); walls.translate(0, 0, 3);
+      return dropGeoToBed(mergeGeos([makeExtrude(makeRoundedRectShape(w, d, 4), 3, 0.3), walls]));
+    }
+  },
+  {
+    id: 'cart-token', name: 'Einkaufswagen-Chip', cat: 'alltag', icon: '🪙',
+    desc: 'Chip (1€ / 2€) mit Schlüssel-Öse.',
+    params: [
+      { key: 'size', label: '1=1€ / 2=2€', min: 1, max: 2, step: 1, def: 1 },
+      { key: 'hasTab', label: 'Öse (0/1)', min: 0, max: 1, step: 1, def: 1 }
+    ],
+    build(p) {
+      const r = (p.size === 1 ? 23.25 : 25.75) / 2, thick = p.size === 1 ? 2.3 : 2.2;
+      const geos = [makeCyl(r, r, thick, 48)];
+      if (p.hasTab === 1) {
+        const tab = new THREE.Shape();
+        tab.absarc(0, r + 4, 5.5, 0, Math.PI, false); tab.lineTo(-5.5, r - 2); tab.lineTo(5.5, r - 2); tab.closePath();
+        tab.holes.push(makeCirclePath(2.4, 0, r + 4.5, true));
+        geos.push(makeExtrude(tab, thick, 0));
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'keychain-text', name: 'Wunschtext-Anhänger', cat: 'alltag', icon: '🔑',
+    desc: 'Schlüsselanhänger mit deinem eigenen 3D-Text.',
+    params: [
+      { key: 'text', label: 'Text', type: 'text', def: '3D DRUCK' },
+      { key: 'fontSize', label: 'Schriftgröße', min: 6, max: 18, step: 1, def: 10 },
+      { key: 'baseThick', label: 'Platte (mm)', min: 2, max: 6, step: 0.5, def: 3 },
+      { key: 'textHeight', label: 'Text-Höhe (mm)', min: 1, max: 4, step: 0.5, def: 2 }
+    ],
+    build(p) {
+      const txt = (p.text || '3D').toUpperCase().slice(0, 16);
+      let textGeo, tW = txt.length * p.fontSize * 0.72, tH = p.fontSize;
+      if (state.font) {
+        textGeo = new TextGeometry(txt, { font: state.font, size: p.fontSize, height: p.textHeight, curveSegments: 8 });
+        textGeo.computeBoundingBox(); const bb = textGeo.boundingBox;
+        tW = bb.max.x - bb.min.x; tH = bb.max.y - bb.min.y;
+        textGeo.translate(-(bb.min.x + bb.max.x) / 2 + 4, -(bb.min.y + bb.max.y) / 2, p.baseThick);
+      } else {
+        textGeo = makeBox(tW, tH * 0.6, p.textHeight, 4, 0, p.baseThick + p.textHeight / 2);
+      }
+      const pW = Math.max(30, tW + 26), pH = Math.max(18, tH + 10);
+      const plate = makeRoundedRectShape(pW, pH, pH / 2);
+      plate.holes.push(makeCirclePath(2.6, -pW / 2 + pH / 2, 0, true));
+      return dropGeoToBed(mergeGeos([makeExtrude(plate, p.baseThick, 0.3), textGeo]));
+    }
+  },
+  {
+    id: 'hex-coaster', name: 'Hexagon-Untersetzer', cat: 'alltag', icon: '☕',
+    desc: 'Waben-Untersetzer mit erhöhtem Rand.',
+    params: [
+      { key: 'radius', label: 'Radius (mm)', min: 38, max: 65, step: 2, def: 48 },
+      { key: 'height', label: 'Höhe (mm)', min: 3, max: 8, step: 0.5, def: 5 }
+    ],
+    build(p) {
+      const geos = [makeExtrude(makePolyShape(p.radius, 6), p.height - 1.5, 0.3)];
+      const rim = makePolyShape(p.radius, 6); rim.holes.push(makePolyShape(p.radius - 4, 6));
+      const rg = makeExtrude(rim, 1.5, 0.2); rg.translate(0, 0, p.height - 1.5); geos.push(rg);
+      for (let r = 10; r < p.radius - 8; r += 11) {
+        const s = makePolyShape(r, 6); s.holes.push(makePolyShape(r - 1.6, 6));
+        const g = makeExtrude(s, 1.2, 0); g.translate(0, 0, p.height - 1.5); geos.push(g);
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'door-wedge', name: 'Türstopper-Keil', cat: 'alltag', icon: '🚪',
+    desc: 'Rutschfester Türkeil mit Profilrillen.',
+    params: [
+      { key: 'length', label: 'Länge (mm)', min: 70, max: 140, step: 5, def: 105 },
+      { key: 'width', label: 'Breite (mm)', min: 25, max: 55, step: 5, def: 35 },
+      { key: 'maxH', label: 'Höhe (mm)', min: 15, max: 40, step: 2, def: 26 }
+    ],
+    build(p) {
+      const s = new THREE.Shape(); s.moveTo(0, 0); s.lineTo(p.length, 0); s.lineTo(p.length, p.maxH);
+      for (let i = 7; i >= 1; i--) {
+        const t = i / 8; s.lineTo(t * p.length + 2, t * p.maxH); s.lineTo(t * p.length, t * p.maxH - 1.5);
+      }
+      s.lineTo(0, 2); s.closePath();
+      const g = makeExtrude(s, p.width, 0.3); g.rotateX(Math.PI / 2); return dropGeoToBed(g);
+    }
+  },
+  {
+    id: 'tablet-stand', name: 'Tablet- / Buch-Ständer', cat: 'alltag', icon: '📖',
+    desc: 'Extrastabiler Ständer für iPads oder Bücher.',
+    params: [
+      { key: 'width', label: 'Breite (mm)', min: 80, max: 160, step: 10, def: 110 },
+      { key: 'height', label: 'Höhe (mm)', min: 80, max: 150, step: 10, def: 115 },
+      { key: 'thick', label: 'Stärke (mm)', min: 4, max: 9, step: 0.5, def: 5.5 }
+    ],
+    build(p) {
+      const t = p.thick, s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(105, 0); s.lineTo(105, 22); s.lineTo(105 - t, 22); s.lineTo(105 - t, t);
+      s.lineTo(80, t); s.lineTo(35, p.height); s.lineTo(35 - t, p.height - 2); s.lineTo(72, t); s.lineTo(0, t); s.closePath();
+      const g = makeExtrude(s, p.width, 0.4); g.rotateX(Math.PI / 2); return dropGeoToBed(g);
+    }
+  },
+  {
+    id: 'watch-stand', name: 'Smartwatch-Ständer', cat: 'alltag', icon: '⌚',
+    desc: 'Ablageständer für Uhren & Smartwatches.',
+    params: [
+      { key: 'height', label: 'Höhe (mm)', min: 55, max: 110, step: 5, def: 75 },
+      { key: 'width', label: 'Breite (mm)', min: 22, max: 42, step: 2, def: 30 }
+    ],
+    build(p) {
+      const base = makeExtrude(makeRoundedRectShape(55, 55, 6), 5, 0.4);
+      const neck = makeBox(12, 16, p.height - 18, 0, 12, (p.height - 18) / 2 + 5);
+      const bar = makeCyl(12, 12, p.width, 32); bar.rotateY(Math.PI / 2); bar.translate(-p.width / 2, 6, p.height - 12);
+      return dropGeoToBed(mergeGeos([base, neck, bar]));
+    }
+  },
+  {
+    id: 'bag-clip', name: 'Beutel-Clip', cat: 'alltag', icon: '📎',
+    desc: 'Verschlussclip für Gefrierbeutel & Tüten.',
+    params: [
+      { key: 'length', label: 'Länge (mm)', min: 60, max: 140, step: 10, def: 90 },
+      { key: 'height', label: 'Höhe (mm)', min: 10, max: 22, step: 2, def: 14 }
+    ],
+    build(p) {
+      const s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(p.length, 0); s.lineTo(p.length, 4); s.lineTo(6, 4);
+      s.lineTo(6, 7); s.lineTo(p.length, 7); s.lineTo(p.length, 11); s.lineTo(0, 11); s.closePath();
+      return dropGeoToBed(makeExtrude(s, p.height, 0.3));
+    }
+  },
+  {
+    id: 'cookie-cutter', name: 'Ausstechform', cat: 'alltag', icon: '⭐',
+    desc: 'Keks-Ausstecher (Stern oder Sechseck).',
+    params: [
+      { key: 'shapeType', label: '1=Stern / 2=Hex', min: 1, max: 2, step: 1, def: 1 },
+      { key: 'size', label: 'Radius (mm)', min: 25, max: 60, step: 5, def: 40 },
+      { key: 'height', label: 'Höhe (mm)', min: 12, max: 24, step: 2, def: 16 }
+    ],
+    build(p) {
+      const star = (ro, ri, ins = 0) => {
+        const s = new THREE.Shape();
+        for (let i = 0; i < 10; i++) {
+          const r = (i % 2 === 0 ? ro : ri) - ins, a = (i / 10) * Math.PI * 2;
+          if (i === 0) s.moveTo(Math.cos(a) * r, Math.sin(a) * r); else s.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        s.closePath(); return s;
+      };
+      const out = p.shapeType === 1 ? star(p.size + 4, p.size * 0.45 + 4) : makePolyShape(p.size + 4, 6);
+      const hole = p.shapeType === 1 ? star(p.size, p.size * 0.45, 1.4) : makePolyShape(p.size - 1.4, 6);
+      out.holes.push(hole);
+      const bOut = p.shapeType === 1 ? star(p.size, p.size * 0.45) : makePolyShape(p.size, 6);
+      bOut.holes.push(hole);
+      const blade = makeExtrude(bOut, p.height - 3, 0); blade.translate(0, 0, 3);
+      return dropGeoToBed(mergeGeos([makeExtrude(out, 3, 0), blade]));
+    }
+  },
+
+  // WERKSTATT
+  {
+    id: 'sort-bin', name: 'Sortierbox (Fächer)', cat: 'werkstatt', icon: '🧰',
+    desc: 'Modulare Kleinteile-Box mit Trennwänden.',
+    params: [
+      { key: 'w', label: 'Breite (mm)', min: 40, max: 140, step: 10, def: 84 },
+      { key: 'd', label: 'Tiefe (mm)', min: 40, max: 140, step: 10, def: 84 },
+      { key: 'h', label: 'Höhe (mm)', min: 20, max: 80, step: 5, def: 35 },
+      { key: 'divX', label: 'Fächer X', min: 1, max: 4, step: 1, def: 2 },
+      { key: 'divY', label: 'Fächer Y', min: 1, max: 4, step: 1, def: 1 }
+    ],
+    build(p) {
+      const t = 2.0, outer = makeRoundedRectShape(p.w, p.d, 4);
+      outer.holes.push(makeRoundedRectShape(p.w - 4, p.d - 4, 2.5));
+      const walls = makeExtrude(outer, p.h - 2, 0.2); walls.translate(0, 0, 2);
+      const geos = [makeExtrude(makeRoundedRectShape(p.w, p.d, 4), 2, 0.2), walls];
+      for (let i = 1; i < p.divX; i++) geos.push(makeBox(1.8, p.d - 4, p.h - 4, -p.w / 2 + (i * p.w) / p.divX, 0, (p.h - 4) / 2 + 2));
+      for (let j = 1; j < p.divY; j++) geos.push(makeBox(p.w - 4, 1.8, p.h - 4, 0, -p.d / 2 + (j * p.d) / p.divY, (p.h - 4) / 2 + 2));
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'pen-holder', name: 'Hex-Stiftehalter', cat: 'werkstatt', icon: '✏️',
+    desc: 'Sechskant-Becher mit optionalem Twist.',
+    params: [
+      { key: 'radius', label: 'Radius (mm)', min: 25, max: 55, step: 2, def: 38 },
+      { key: 'height', label: 'Höhe (mm)', min: 50, max: 130, step: 5, def: 90 },
+      { key: 'twist', label: 'Twist (°)', min: 0, max: 90, step: 5, def: 20 }
+    ],
+    build(p) {
+      const bot = makeExtrude(makePolyShape(p.radius, 6), 3, 0.3);
+      const ws = makePolyShape(p.radius, 6); ws.holes.push(makePolyShape(p.radius - 3, 6));
+      const wall = makeExtrude(ws, p.height - 3, 0, 20); wall.translate(0, 0, 3);
+      if (p.twist > 0) {
+        const pos = wall.attributes.position, maxA = (p.twist * Math.PI) / 180;
+        for (let i = 0; i < pos.count; i++) {
+          const a = Math.max(0, (pos.getZ(i) - 3) / (p.height - 3)) * maxA;
+          const x = pos.getX(i), y = pos.getY(i);
+          pos.setX(i, x * Math.cos(a) - y * Math.sin(a));
+          pos.setY(i, x * Math.sin(a) + y * Math.cos(a));
+        }
+        wall.computeVertexNormals();
+      }
+      return dropGeoToBed(mergeGeos([bot, wall]));
+    }
+  },
+  {
+    id: 'wall-hook', name: 'Wandhaken', cat: 'werkstatt', icon: '🪝',
+    desc: 'Schwerlast-Wandhaken für Werkstatt & Jacken.',
+    params: [
+      { key: 'width', label: 'Breite (mm)', min: 15, max: 40, step: 5, def: 24 },
+      { key: 'reach', label: 'Ausladung (mm)', min: 25, max: 75, step: 5, def: 45 },
+      { key: 'thick', label: 'Stärke (mm)', min: 4, max: 10, step: 1, def: 6 }
+    ],
+    build(p) {
+      const t = p.thick, r = p.reach, s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(t, 0); s.lineTo(t, 12); s.lineTo(r, 4); s.lineTo(r + t, 22);
+      s.lineTo(r, 24); s.lineTo(r - 3, 12); s.lineTo(t, 22); s.lineTo(t, 55); s.lineTo(0, 55); s.closePath();
+      return dropGeoToBed(makeExtrude(s, p.width, 0.4));
+    }
+  },
+  {
+    id: 'bit-rack', name: '1/4" Bit-Halter', cat: 'werkstatt', icon: '🔩',
+    desc: 'Steckhalter für 6,35mm Sechskant-Bits.',
+    params: [
+      { key: 'cols', label: 'Spalten', min: 2, max: 10, step: 1, def: 5 },
+      { key: 'rows', label: 'Reihen', min: 1, max: 4, step: 1, def: 2 },
+      { key: 'clearance', label: 'Spiel (mm)', min: 0.2, max: 0.8, step: 0.1, def: 0.4 }
+    ],
+    build(p) {
+      const pitch = 12, w = p.cols * pitch + 8, d = p.rows * pitch + 8, s = makeRoundedRectShape(w, d, 3);
+      const hexR = (6.35 + p.clearance) / Math.sqrt(3);
+      for (let r = 0; r < p.rows; r++) for (let c = 0; c < p.cols; c++) {
+        const cx = -((p.cols - 1) * pitch) / 2 + c * pitch, cy = -((p.rows - 1) * pitch) / 2 + r * pitch;
+        const hole = new THREE.Path();
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          if (k === 0) hole.moveTo(cx + Math.cos(a) * hexR, cy + Math.sin(a) * hexR);
+          else hole.lineTo(cx + Math.cos(a) * hexR, cy + Math.sin(a) * hexR);
+        }
+        hole.closePath(); s.holes.push(hole);
+      }
+      const walls = makeExtrude(s, 13, 0.3); walls.translate(0, 0, 3);
+      return dropGeoToBed(mergeGeos([makeExtrude(makeRoundedRectShape(w, d, 3), 3, 0.3), walls]));
+    }
+  },
+  {
+    id: 'funnel', name: 'Trichter', cat: 'werkstatt', icon: '🔻',
+    desc: 'Support-frei (umgedreht auf breiter Öffnung).',
+    params: [
+      { key: 'topR', label: 'Öffnungs-R (mm)', min: 25, max: 70, step: 5, def: 45 },
+      { key: 'botR', label: 'Ausguss-R (mm)', min: 5, max: 18, step: 1, def: 8 },
+      { key: 'coneH', label: 'Höhe (mm)', min: 30, max: 80, step: 5, def: 50 },
+      { key: 'spoutH', label: 'Hals (mm)', min: 15, max: 50, step: 5, def: 30 }
+    ],
+    build(p) {
+      const w = 2.4;
+      return dropGeoToBed(makeLatheZ([
+        [p.topR, 0], [p.topR, 2], [p.botR + w, p.coneH], [p.botR + w, p.coneH + p.spoutH],
+        [p.botR, p.coneH + p.spoutH], [p.botR, p.coneH], [p.topR - w, 0], [p.topR, 0]
+      ], 48));
+    }
+  },
+  {
+    id: 'l-bracket', name: '90° Winkel-Halter', cat: 'werkstatt', icon: '📐',
+    desc: 'Montagewinkel mit Versteifungsrippe.',
+    params: [
+      { key: 'leg', label: 'Schenkel (mm)', min: 30, max: 90, step: 5, def: 50 },
+      { key: 'width', label: 'Breite (mm)', min: 15, max: 45, step: 5, def: 25 },
+      { key: 'thick', label: 'Dicke (mm)', min: 3, max: 8, step: 0.5, def: 5 }
+    ],
+    build(p) {
+      const t = p.thick, L = p.leg, s = new THREE.Shape();
+      s.moveTo(0, 0); s.lineTo(L, 0); s.lineTo(L, t); s.lineTo(t, t); s.lineTo(t, L); s.lineTo(0, L); s.closePath();
+      const gs = new THREE.Shape(); gs.moveTo(t, t); gs.lineTo(L * 0.72, t); gs.lineTo(t, L * 0.72); gs.closePath();
+      const gusset = makeExtrude(gs, 4, 0); gusset.translate(0, 0, p.width / 2 - 2);
+      return dropGeoToBed(mergeGeos([makeExtrude(s, p.width, 0.2), gusset]));
+    }
+  },
+  {
+    id: 'pipe-clamp', name: 'Rohrschelle / Clip', cat: 'werkstatt', icon: '⭕',
+    desc: 'Snap-Clip für Rohre und Kabelbäume.',
+    params: [
+      { key: 'pipeD', label: 'Rohr-Ø (mm)', min: 10, max: 50, step: 1, def: 22 },
+      { key: 'width', label: 'Breite (mm)', min: 10, max: 35, step: 2, def: 16 },
+      { key: 'wall', label: 'Wand (mm)', min: 2.5, max: 6, step: 0.5, def: 3.5 }
+    ],
+    build(p) {
+      const ri = p.pipeD / 2, ro = ri + p.wall, s = new THREE.Shape();
+      s.absarc(0, ro, ro, Math.PI / 2 + 0.65, Math.PI * 2.5 - 0.65, false);
+      s.absarc(0, ro, ri, Math.PI * 2.5 - 0.65, Math.PI / 2 + 0.65, true); s.closePath();
+      return dropGeoToBed(mergeGeos([makeExtrude(s, p.width, 0.2), makeBox(ro * 2.2, p.wall + 1, p.width, 0, (p.wall + 1) / 2, p.width / 2)]));
+    }
+  },
+  {
+    id: 'spacer-washer', name: 'Distanzhülse', cat: 'werkstatt', icon: '🔘',
+    desc: 'Präziser Abstandshalter / Unterlegscheibe.',
+    params: [
+      { key: 'outerD', label: 'Außen-Ø (mm)', min: 8, max: 50, step: 1, def: 18 },
+      { key: 'innerD', label: 'Innen-Ø (mm)', min: 2, max: 30, step: 0.5, def: 6.4 },
+      { key: 'height', label: 'Höhe (mm)', min: 2, max: 60, step: 1, def: 15 }
+    ],
+    build(p) {
+      const ro = p.outerD / 2, ri = Math.min(p.innerD / 2, ro - 1.2), s = new THREE.Shape();
+      s.absarc(0, 0, ro, 0, Math.PI * 2, false); s.holes.push(makeCirclePath(ri, 0, 0, true));
+      return dropGeoToBed(makeExtrude(s, p.height, 0.25));
+    }
+  },
+
+  // MECHANIK
+  {
+    id: 'spur-gear', name: 'Zahnrad (Stirnrad)', cat: 'mechanik', icon: '⚙️',
+    desc: 'Stirnzahnrad mit anpassbarer Zähnezahl & Bohrung.',
+    params: [
+      { key: 'teeth', label: 'Zähne', min: 8, max: 48, step: 1, def: 20 },
+      { key: 'mod', label: 'Modul', min: 1.5, max: 5, step: 0.25, def: 2.5 },
+      { key: 'thick', label: 'Dicke (mm)', min: 4, max: 25, step: 1, def: 10 },
+      { key: 'bore', label: 'Bohrung (mm)', min: 0, max: 20, step: 0.5, def: 6 }
+    ],
+    build(p) { return dropGeoToBed(makeExtrude(makeGearShape(p.teeth, p.mod, p.bore / 2), p.thick, 0.25)); }
+  },
+  {
+    id: 'herringbone-gear', name: 'Pfeilverzahnung', cat: 'mechanik', icon: '🔧',
+    desc: 'Selbstzentrierendes Doppel-Schrägzahnrad.',
+    params: [
+      { key: 'teeth', label: 'Zähne', min: 10, max: 40, step: 1, def: 18 },
+      { key: 'mod', label: 'Modul', min: 1.5, max: 4.5, step: 0.25, def: 2.5 },
+      { key: 'thick', label: 'Höhe (mm)', min: 8, max: 30, step: 2, def: 16 },
+      { key: 'twist', label: 'Schrägung (°)', min: 5, max: 35, step: 2, def: 18 },
+      { key: 'bore', label: 'Bohrung (mm)', min: 2, max: 16, step: 0.5, def: 6 }
+    ],
+    build(p) {
+      const geo = makeExtrude(makeGearShape(p.teeth, p.mod, p.bore / 2), p.thick, 0, 24);
+      const pos = geo.attributes.position, maxA = (p.twist * Math.PI) / 180;
+      for (let i = 0; i < pos.count; i++) {
+        const a = (1 - Math.abs((2 * pos.getZ(i)) / p.thick - 1)) * maxA;
+        const x = pos.getX(i), y = pos.getY(i);
+        pos.setX(i, x * Math.cos(a) - y * Math.sin(a));
+        pos.setY(i, x * Math.sin(a) + y * Math.cos(a));
+      }
+      geo.computeVertexNormals(); return dropGeoToBed(geo);
+    }
+  },
+  {
+    id: 'hex-bolt', name: 'Schraube (Echtgewinde)', cat: 'mechanik', icon: '🔩',
+    desc: 'Sechskantschraube mit echtem spiralförmigem 3D-Gewinde.',
+    params: [
+      { key: 'diam', label: 'Ø (mm)', min: 8, max: 30, step: 2, def: 16 },
+      { key: 'pitch', label: 'Steigung (mm)', min: 1.5, max: 4, step: 0.5, def: 2.5 },
+      { key: 'length', label: 'Länge (mm)', min: 15, max: 70, step: 5, def: 35 }
+    ],
+    build(p) {
+      const hH = Math.round(p.diam * 0.65), head = makeExtrude(makePolyShape(p.diam * 0.9, 6), hH, 0.4);
+      const d = p.pitch * 0.52, thr = buildThreadedCylinder(p.diam / 2 - d, d, p.pitch, p.length, 44, false);
+      thr.translate(0, 0, hH - 0.5); return dropGeoToBed(mergeGeos([head, thr]));
+    }
+  },
+  {
+    id: 'hex-nut', name: 'Mutter (Innengewinde)', cat: 'mechanik', icon: '⬡',
+    desc: 'Sechskantmutter mit echtem spiralförmigem Innengewinde.',
+    params: [
+      { key: 'diam', label: 'Nenn-Ø (mm)', min: 8, max: 30, step: 2, def: 16 },
+      { key: 'pitch', label: 'Steigung (mm)', min: 1.5, max: 4, step: 0.5, def: 2.5 },
+      { key: 'clearance', label: 'Spiel (mm)', min: 0.2, max: 0.8, step: 0.1, def: 0.4 },
+      { key: 'height', label: 'Höhe (mm)', min: 6, max: 24, step: 2, def: 12 }
+    ],
+    build(p) {
+      const d = p.pitch * 0.52, rCore = p.diam / 2 - d + p.clearance, rBore = rCore + d;
+      const out = makePolyShape(p.diam * 0.92, 6); out.holes.push(makeCirclePath(rBore, 0, 0, true));
+      return dropGeoToBed(mergeGeos([makeExtrude(out, p.height, 0), buildThreadedCylinder(rCore, d, p.pitch, p.height, 44, true)]));
+    }
+  },
+  {
+    id: 'fidget-bearing', name: 'Fidget-Kugellager', cat: 'mechanik', icon: '💿',
+    desc: 'Print-in-Place Kugellager – dreht direkt nach dem Druck.',
+    params: [
+      { key: 'outerD', label: 'Außen-Ø (mm)', min: 35, max: 80, step: 5, def: 50 },
+      { key: 'innerD', label: 'Innen-Ø (mm)', min: 8, max: 25, step: 1, def: 12 },
+      { key: 'height', label: 'Höhe (mm)', min: 8, max: 20, step: 2, def: 12 },
+      { key: 'balls', label: 'Kugeln', min: 6, max: 14, step: 1, def: 9 }
+    ],
+    build(p) {
+      const ro = p.outerD / 2, ri = Math.min(p.innerD / 2, ro - 10), midR = (ro + ri) / 2;
+      const bR = Math.min(p.height * 0.42, (ro - ri) * 0.36), h = p.height, g = 0.45;
+      const outer = makeLatheZ([[midR + bR * 0.45 + g, 0], [ro, 0], [ro, h], [midR + bR * 0.45 + g, h], [midR + bR * 0.85 + g, h * 0.5], [midR + bR * 0.45 + g, 0]], 48);
+      const inner = makeLatheZ([[ri, 0], [midR - bR * 0.45 - g, 0], [midR - bR * 0.85 - g, h * 0.5], [midR - bR * 0.45 - g, h], [ri, h], [ri, 0]], 48);
+      const geos = [outer, inner];
+      for (let i = 0; i < p.balls; i++) {
+        const a = (i / p.balls) * Math.PI * 2, sp = new THREE.SphereGeometry(bR, 18, 14);
+        sp.translate(Math.cos(a) * midR, Math.sin(a) * midR, h / 2); geos.push(sp);
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'fan-grill', name: 'PC-Lüftergitter', cat: 'mechanik', icon: '🌀',
+    desc: 'Schutzgitter für 40–140mm Lüfter.',
+    params: [
+      { key: 'size', label: 'Größe (mm)', min: 40, max: 140, step: 10, def: 80 },
+      { key: 'rings', label: 'Ringe', min: 2, max: 6, step: 1, def: 4 }
+    ],
+    build(p) {
+      const s = makeRoundedRectShape(p.size, p.size, 6), inR = p.size * 0.45; s.holes.push(makeCirclePath(inR, 0, 0, true));
+      for (const sx of [-1, 1]) for (const sy of [-1, 1]) s.holes.push(makeCirclePath(2.2, sx * p.size * 0.415, sy * p.size * 0.415, true));
+      const geos = [makeExtrude(s, 3, 0)];
+      for (let i = 1; i <= p.rings; i++) {
+        const r = (i / p.rings) * inR * 0.92, rs = new THREE.Shape();
+        rs.absarc(0, 0, r + 1, 0, Math.PI * 2, false); rs.holes.push(makeCirclePath(Math.max(1, r - 1), 0, 0, true));
+        geos.push(makeExtrude(rs, 3, 0));
+      }
+      for (let k = 0; k < 4; k++) { const sp = makeBox(inR * 2, 2.5, 3, 0, 0, 1.5); sp.rotateZ((k * Math.PI) / 4); geos.push(sp); }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'knob', name: 'Rändel-Drehknopf', cat: 'mechanik', icon: '🎛️',
+    desc: 'Griffiger Potentiometer-Knopf für 6mm Achsen.',
+    params: [
+      { key: 'diam', label: 'Ø (mm)', min: 16, max: 45, step: 2, def: 26 },
+      { key: 'height', label: 'Höhe (mm)', min: 12, max: 30, step: 2, def: 18 },
+      { key: 'bore', label: 'Achs-Ø (mm)', min: 3, max: 10, step: 0.5, def: 6.2 }
+    ],
+    build(p) {
+      const r = p.diam / 2, s = new THREE.Shape();
+      for (let i = 0; i < 48; i++) {
+        const rad = i % 2 === 0 ? r : r - 1.1, a = (i / 48) * Math.PI * 2;
+        if (i === 0) s.moveTo(Math.cos(a) * rad, Math.sin(a) * rad); else s.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+      }
+      s.closePath(); s.holes.push(makeCirclePath(p.bore / 2, 0, 0, true));
+      const cap = makeExtrude(new THREE.Shape(makeCirclePath(r - 1.1).getPoints(36)), 3, 0.4); cap.translate(0, 0, p.height - 3);
+      return dropGeoToBed(mergeGeos([makeExtrude(s, p.height - 3, 0.3), cap]));
+    }
+  },
+  {
+    id: 'calibration-cube', name: 'XYZ Kalibrierwürfel', cat: 'mechanik', icon: '📏',
+    desc: '20mm Testwürfel für Maßhaltigkeit.',
+    params: [{ key: 'size', label: 'Kante (mm)', min: 15, max: 40, step: 5, def: 20 }],
+    build(p) { return dropGeoToBed(makeBox(p.size, p.size, p.size)); }
+  },
+
+  // DEKO
+  {
+    id: 'spiral-vase', name: 'Gedrehte Spiral-Vase', cat: 'deko', icon: '🏺',
+    desc: 'Vasenmodus (Wand=0) oder hohlwandig.',
+    params: [
+      { key: 'radius', label: 'Radius (mm)', min: 20, max: 65, step: 2, def: 38 },
+      { key: 'height', label: 'Höhe (mm)', min: 60, max: 180, step: 5, def: 120 },
+      { key: 'ribs', label: 'Rippen', min: 5, max: 24, step: 1, def: 12 },
+      { key: 'twist', label: 'Twist (°)', min: 0, max: 360, step: 15, def: 120 },
+      { key: 'wall', label: 'Wand (0=Vasenmodus)', min: 0, max: 5, step: 0.5, def: 2.5 }
+    ],
+    build(p) {
+      const segs = Math.max(48, p.ribs * 6), zSteps = 40, solid = p.wall <= 0.1, stride = segs + 1;
+      const getR = (th, f) => p.radius * (1 + 0.25 * Math.sin(f * Math.PI) - 0.18 * Math.sin(f * Math.PI * 2)) * (1 + 0.08 * Math.cos(p.ribs * (th + (p.twist * Math.PI / 180) * f)));
+      const verts = [], idx = [];
+      for (let iz = 0; iz <= zSteps; iz++) {
+        const f = iz / zSteps, z = f * p.height;
+        for (let ir = 0; ir <= segs; ir++) { const th = (ir / segs) * Math.PI * 2, r = getR(th, f); verts.push(Math.cos(th) * r, Math.sin(th) * r, z); }
+      }
+      for (let iz = 0; iz < zSteps; iz++) for (let ir = 0; ir < segs; ir++) {
+        const a = iz * stride + ir, b = a + 1, c = (iz + 1) * stride + ir, d = c + 1; idx.push(a, b, d, a, d, c);
+      }
+      if (solid) {
+        const bc = verts.length / 3; verts.push(0, 0, 0); const tc = verts.length / 3; verts.push(0, 0, p.height);
+        for (let ir = 0; ir < segs; ir++) { idx.push(bc, ir + 1, ir); idx.push(tc, zSteps * stride + ir, zSteps * stride + ir + 1); }
+      } else {
+        const inS = verts.length / 3;
+        for (let iz = zSteps; iz >= 0; iz--) {
+          const f = iz / zSteps, z = 3 + f * (p.height - 3);
+          for (let ir = 0; ir <= segs; ir++) { const th = (ir / segs) * Math.PI * 2, r = Math.max(4, getR(th, f) - p.wall); verts.push(Math.cos(th) * r, Math.sin(th) * r, z); }
+        }
+        for (let iz = 0; iz < zSteps; iz++) for (let ir = 0; ir < segs; ir++) {
+          const a = inS + iz * stride + ir, b = a + 1, c = inS + (iz + 1) * stride + ir, d = c + 1; idx.push(a, b, d, a, d, c);
+        }
+        for (let ir = 0; ir < segs; ir++) { const a = zSteps * stride + ir, b = a + 1, c = inS + ir, d = c + 1; idx.push(a, b, d, a, d, c); }
+        const bc = verts.length / 3; verts.push(0, 0, 0); const fc = verts.length / 3; verts.push(0, 0, 3);
+        const ib = inS + zSteps * stride;
+        for (let ir = 0; ir < segs; ir++) { idx.push(bc, ir + 1, ir); idx.push(fc, ib + ir, ib + ir + 1); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3)); g.setIndex(idx);
+      return dropGeoToBed(toCleanNonIndexed(g));
+    }
+  },
+  {
+    id: 'lattice-cup', name: 'Facetten-Becher', cat: 'deko', icon: '🥃',
+    desc: 'Verdrehter Low-Poly Becher / Teelichthalter.',
+    params: [
+      { key: 'sides', label: 'Seiten', min: 5, max: 12, step: 1, def: 7 },
+      { key: 'radius', label: 'Radius (mm)', min: 22, max: 55, step: 2, def: 36 },
+      { key: 'height', label: 'Höhe (mm)', min: 40, max: 120, step: 5, def: 75 }
+    ],
+    build(p) {
+      const bot = makeExtrude(makePolyShape(p.radius, p.sides), 3, 0);
+      const ws = makePolyShape(p.radius, p.sides); ws.holes.push(makePolyShape(p.radius - 2.5, p.sides));
+      const wall = makeExtrude(ws, p.height - 3, 0, 14); wall.translate(0, 0, 3);
+      const pos = wall.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const f = Math.max(0, (pos.getZ(i) - 3) / (p.height - 3)), a = f * (Math.PI / p.sides) * 2, sc = 1 + 0.12 * Math.sin(f * Math.PI);
+        const x = pos.getX(i) * sc, y = pos.getY(i) * sc;
+        pos.setX(i, x * Math.cos(a) - y * Math.sin(a)); pos.setY(i, x * Math.sin(a) + y * Math.cos(a));
+      }
+      wall.computeVertexNormals(); return dropGeoToBed(mergeGeos([bot, wall]));
+    }
+  },
+  {
+    id: 'crystal-cluster', name: 'Kristall-Cluster', cat: 'deko', icon: '💎',
+    desc: 'Low-Poly Quarzkristall-Gruppe auf Sockel.',
+    params: [
+      { key: 'count', label: 'Kristalle', min: 4, max: 14, step: 1, def: 8 },
+      { key: 'height', label: 'Max. Höhe (mm)', min: 35, max: 110, step: 5, def: 70 },
+      { key: 'seed', label: 'Variation', min: 1, max: 50, step: 1, def: 7 }
+    ],
+    build(p) {
+      const geos = [makeCyl(24, 26, 4, 6)]; let s = p.seed * 1337;
+      const rand = () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+      for (let i = 0; i < p.count; i++) {
+        const h = i === 0 ? p.height : p.height * (0.35 + rand() * 0.55), r = i === 0 ? 10 : 4 + rand() * 6;
+        const cr = mergeGeos([makeCyl(r, r * 1.05, h * 0.72, 6), makeCyl(0.01, r, h * 0.28, 6, 0, 0, h * 0.86)]);
+        if (i > 0) {
+          const ang = (i / (p.count - 1)) * Math.PI * 2 + rand() * 0.4;
+          cr.rotateY(0.15 + rand() * 0.35); cr.rotateZ(ang); cr.translate(Math.cos(ang) * (6 + rand() * 12), Math.sin(ang) * (6 + rand() * 12), 1);
+        }
+        geos.push(cr);
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'torus-knot', name: 'Torus-Knoten', cat: 'deko', icon: '♾️',
+    desc: 'Mathematische Endlosschleifen-Skulptur.',
+    params: [
+      { key: 'radius', label: 'Radius (mm)', min: 20, max: 55, step: 2, def: 32 },
+      { key: 'tube', label: 'Dicke (mm)', min: 4, max: 14, step: 1, def: 8 },
+      { key: 'p', label: 'P', min: 2, max: 5, step: 1, def: 2 },
+      { key: 'q', label: 'Q', min: 3, max: 7, step: 1, def: 3 }
+    ],
+    build(p) { return dropGeoToBed(new THREE.TorusKnotGeometry(p.radius, p.tube, 120, 20, p.p, p.q)); }
+  },
+  {
+    id: 'planter', name: 'Pflanzentopf', cat: 'deko', icon: '🪴',
+    desc: 'Sukkulenten-Topf mit Ablaufloch.',
+    params: [
+      { key: 'topR', label: 'Radius (mm)', min: 28, max: 65, step: 2, def: 44 },
+      { key: 'height', label: 'Höhe (mm)', min: 35, max: 95, step: 5, def: 62 },
+      { key: 'sides', label: 'Seiten (36=Rund)', min: 6, max: 36, step: 2, def: 12 }
+    ],
+    build(p) {
+      const botR = p.topR * 0.72, w = 3.5;
+      return dropGeoToBed(makeLatheZ([[4.5, 0], [botR, 0], [p.topR, p.height], [p.topR - w, p.height], [botR - w, w], [4.5, w], [4.5, 0]], p.sides));
+    }
+  },
+
+  // SPIELE
+  {
+    id: 'dice-d6', name: 'Spielwürfel (D6)', cat: 'spiele', icon: '🎲',
+    desc: 'Klassischer Würfel mit erhabenen Augen.',
+    params: [{ key: 'size', label: 'Größe (mm)', min: 14, max: 45, step: 2, def: 22 }],
+    build(p) {
+      const s = p.size, body = makeExtrude(makeRoundedRectShape(s - 2, s - 2, 2), s - 2, 1); body.translate(0, 0, -(s - 2) / 2);
+      const geos = [body], d = s * 0.27, h = s / 2;
+      const pip = (x, y, z) => { const g = new THREE.SphereGeometry(s * 0.1, 10, 8); g.translate(x, y, z); geos.push(g); };
+      pip(0, 0, h); for (const sx of [-d, d]) for (const sy of [-d, 0, d]) pip(sx, sy, -h);
+      pip(h, -d, -d); pip(h, d, d); pip(-h, 0, 0); for (const sy of [-d, d]) for (const sz of [-d, d]) pip(-h, sy, sz);
+      pip(-d, h, -d); pip(0, h, 0); pip(d, h, d); for (const sx of [-d, d]) for (const sz of [-d, d]) pip(sx, -h, sz);
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'dice-d20', name: 'D20 Würfel', cat: 'spiele', icon: '🔮',
+    desc: '20-seitiger Rollenspiel-Würfel.',
+    params: [{ key: 'radius', label: 'Radius (mm)', min: 12, max: 40, step: 2, def: 20 }],
+    build(p) { return dropGeoToBed(new THREE.IcosahedronGeometry(p.radius, 0)); }
+  },
+  {
+    id: 'chess-rook', name: 'Schachfigur: Turm', cat: 'spiele', icon: '♜',
+    desc: 'Detailreicher Schachturm mit Zinnen.',
+    params: [{ key: 'height', label: 'Höhe (mm)', min: 30, max: 90, step: 5, def: 52 }],
+    build(p) {
+      const s = p.height / 52, r = 15 * s;
+      const body = makeLatheZ([[0.01, 0], [r, 0], [r, 4 * s], [r * 0.85, 6 * s], [r * 0.65, 11 * s], [r * 0.55, 34 * s], [r * 0.82, 46 * s], [0.01, 46 * s]], 32);
+      const geos = [body];
+      for (let i = 0; i < 6; i++) {
+        const m = makeBox(r * 0.36, r * 0.25, 6 * s, r * 0.65, 0, 49 * s); m.rotateZ((i / 6) * Math.PI * 2); geos.push(m);
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'rocket', name: 'Weltraum-Rakete', cat: 'spiele', icon: '🚀',
+    desc: 'Retro-Rakete mit Flossen.',
+    params: [
+      { key: 'height', label: 'Höhe (mm)', min: 50, max: 160, step: 10, def: 95 },
+      { key: 'fins', label: 'Flossen', min: 3, max: 6, step: 1, def: 4 }
+    ],
+    build(p) {
+      const s = p.height / 95, geos = [makeLatheZ([[0.01, 0], [10 * s, 0], [12 * s, 12 * s], [16 * s, 40 * s], [14 * s, 64 * s], [7 * s, 82 * s], [0.01, 95 * s]], 32)];
+      const fs = new THREE.Shape(); fs.moveTo(8 * s, 0); fs.lineTo(25 * s, 0); fs.lineTo(22 * s, 18 * s); fs.lineTo(11 * s, 34 * s); fs.closePath();
+      for (let i = 0; i < p.fins; i++) {
+        const fin = makeExtrude(fs, 2.8 * s, 0.3); fin.rotateX(Math.PI / 2); fin.translate(0, 1.4 * s, 0); fin.rotateZ((i / p.fins) * Math.PI * 2); geos.push(fin);
+      }
+      return dropGeoToBed(mergeGeos(geos));
+    }
+  },
+  {
+    id: 'spinning-top', name: 'Kreisel', cat: 'spiele', icon: '🪁',
+    desc: 'Ausbalancierter Spielkreisel.',
+    params: [
+      { key: 'radius', label: 'Radius (mm)', min: 15, max: 45, step: 2, def: 26 },
+      { key: 'handleH', label: 'Griff (mm)', min: 15, max: 40, step: 2, def: 24 }
+    ],
+    build(p) {
+      return dropGeoToBed(makeLatheZ([[0.01, 0], [2, 3], [p.radius, 12], [p.radius, 15], [4, 17], [3.5, 17 + p.handleH], [5, 19 + p.handleH], [0.01, 21 + p.handleH]], 48));
+    }
+  }
+];
+
+// ============================================================================
+// CUSTOM / LLM MODEL ENGINE (LOAD, COMPILE, PRE-PROMPT)
+// ============================================================================
+const EXAMPLE_CUSTOM_CODE = `{
+  name: "Doppel-Wandhaken",
+  icon: "🪝",
+  desc: "Parametrischer Wandhaken in reinem Three.js",
+  params: [
+    { key: "width", label: "Plattenbreite (mm)", min: 25, max: 80, step: 5, def: 45 },
+    { key: "height", label: "Plattenhöhe (mm)", min: 30, max: 80, step: 5, def: 50 },
+    { key: "hookLen", label: "Hakenlänge (mm)", min: 15, max: 50, step: 5, def: 28 },
+    { key: "thick", label: "Materialstärke (mm)", min: 3, max: 8, step: 0.5, def: 5 }
+  ],
+  build(p, THREE, BufferGeometryUtils) {
+    const group = new THREE.Group();
+
+    // Rückplatte (auf Z=0 liegend konstruiert -> flach druckbar!)
+    const backGeo = new THREE.BoxGeometry(p.width, p.height, p.thick);
+    backGeo.translate(0, 0, p.thick / 2);
+    group.add(new THREE.Mesh(backGeo));
+
+    // Zwei Haken-Arme nach oben (+Z) mit kleiner Lippe
+    const spacing = p.width * 0.28;
+    for (const sx of [-spacing, spacing]) {
+      const arm = new THREE.BoxGeometry(6, 7, p.hookLen);
+      arm.translate(sx, -p.height * 0.15, p.thick + p.hookLen / 2 - 0.5);
+      group.add(new THREE.Mesh(arm));
+
+      const tip = new THREE.CylinderGeometry(3.2, 3.2, 10, 20);
+      tip.translate(sx, -p.height * 0.15 + 3, p.thick + p.hookLen - 2);
+      group.add(new THREE.Mesh(tip));
+    }
+
+    return group;
+  }
+}`;
+
+function buildPrePrompt(userIdea) {
+  const ideaLine = userIdea.trim()
+    ? `AUFGABE: Erstelle folgendes 3D-Druck-Modell in Three.js:\n>>> "${userIdea.trim()}" <<<`
+    : `AUFGABE: Erstelle ein 3D-druckbares Modell nach meiner nächsten Anweisung (oder schlage ein nützliches Alltagsteil vor, falls ich noch nichts genannt habe).`;
+
+  return `Du bist ein erfahrener CAD- und Three.js-Entwickler für FDM-3D-Druck.
+${ideaLine}
+
+WICHTIGE REGELN FÜR DAS THREE.JS-FORMAT:
+Antworte AUSSCHLIESSLICH mit einem einzigen JavaScript-Objekt (ohne import/export, ohne HTML, ohne Erklärung außerhalb von Kommentaren) in exakt dieser Struktur:
+
+{
+  name: "Modellname (Deutsch)",
+  icon: "🧩",
+  desc: "Kurze Beschreibung & Druckhinweis",
+  params: [
+    { key: "width", label: "Breite (mm)", min: 20, max: 120, step: 5, def: 60 }
+    // Optional auch Text-Parameter: { key: "text", label: "Text", type: "text", def: "HALLO" }
+  ],
+  build(p, THREE, BufferGeometryUtils, TextGeometry, font) {
+    // Dein Three.js Code hier ...
+    // Gib am Ende entweder eine THREE.Group (mit THREE.Mesh Kindern) ODER eine einzelne THREE.BufferGeometry zurück!
+    return group;
+  }
+}
+
+STRIKTE THREE.JS & 3D-DRUCK REGELN:
+1. EINHEITEN & KOORDINATENSYSTEM:
+   - 1 Einheit = 1 Millimeter (mm). Typische Größen: 20 mm bis 180 mm.
+   - Z ist OBEN (Höhe)! Die Bauplatte (Druckbett) ist die XY-Ebene bei Z = 0.
+   - Richte das Modell so aus, dass seine größte flache Auflagefläche nach -Z zeigt (es wird automatisch auf Z = 0 abgesetzt).
+
+2. ACHTUNG BEI THREE.JS STANDARD-PRIMTIVEN (Three.js nutzt intern Y-Up!):
+   - BoxGeometry(x, y, z): Z ist bereits Höhe.
+   - CylinderGeometry(rTop, rBot, height, radialSegs) & ConeGeometry & LatheGeometry sind in Three.js entlang der Y-Achse ausgerichtet!
+     -> Wenn sie aufrecht stehen sollen (entlang Z), MUSST du die Geometrie oder das Mesh drehen: \`geo.rotateX(Math.PI / 2)\`!
+   - ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 24 }): extrudiert automatisch entlang +Z (von Z=0 bis Z=depth). Perfekt für Profile, Zahnräder, Halterungen, Aussparungen (shape.holes)!
+   - TextGeometry: Nutze nur wenn \`font\` nicht null ist (\`if (font) { new TextGeometry(...) }\`), sonst Box-Fallback.
+
+3. DRUCKBARKEIT (FDM 3D-DRUCK):
+   - Keine schwebenden Teile! Alle Einzelteile in einer \`THREE.Group\` müssen sich um mind. 0.5 mm überlappen.
+   - Mindestens 2.0 mm Wandstärke für Stabilität.
+   - Vermeide unnötige Überhänge > 45° (oder konstruiere abgeschrägte Stützen/Fasen).
+   - Wenn Löcher/Aussparungen nötig sind: nutze \`THREE.Shape\` + \`shape.holes.push(THREE.Path)\` + \`ExtrudeGeometry\` (sauberer als CSG!).
+   - Alle \`params\` aus dem Array \`params\` müssen in \`build(p, ...)\` als \`p.<key>\` dynamisch verwendet werden, damit der Nutzer das Modell live per Schieberegler anpassen kann.
+   - Verwende \`BufferGeometryUtils.mergeGeometries([...])\` nur, wenn alle Geometrien non-indexed sind und gleiche Attribute haben – einfacher und sicherer ist es, \`const group = new THREE.Group(); group.add(new THREE.Mesh(geo));\` zurückzugeben!
+
+Gib jetzt NUR den gültigen JavaScript-Objekt-Block aus:`;
+}
+
+let customCatalog = [];
+function loadCustomModels() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    customCatalog = raw.map(item => compileCustomModel(item.id, item.code)).filter(Boolean);
+  } catch { customCatalog = []; }
+}
+
+function saveCustomModelsToStorage() {
+  const toSave = customCatalog.map(m => ({ id: m.id, code: m.rawCode }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
+}
+
+function cleanLLMCode(raw) {
+  let code = raw.trim();
+  // Strip markdown code fences if present
+  const fenceMatch = code.match(/```(?:javascript|js|json)?\s*([\s\S]*?)```/i);
+  if (fenceMatch) code = fenceMatch[1].trim();
+  // Strip accidental import/export lines
+  code = code.replace(/^\s*import\s+.*?;\s*$/gm, '');
+  code = code.replace(/^\s*export\s+default\s+/m, '');
+  code = code.replace(/^\s*(const|let|var)\s+\w+\s*=\s*/, '');
+  code = code.replace(/;\s*$/, '');
+  return code;
+}
+
+function extractGeometryFromResult(res) {
+  if (!res) throw new Error('build() hat nichts zurückgegeben.');
+  if (res.isBufferGeometry) return dropGeoToBed(toCleanNonIndexed(res));
+  if (res.isObject3D) {
+    res.updateMatrixWorld(true);
+    const geos = [];
+    res.traverse((child) => {
+      if (child.isMesh && child.geometry) {
+        const g = toCleanNonIndexed(child.geometry);
+        g.applyMatrix4(child.matrixWorld);
+        geos.push(g);
+      }
+    });
+    if (geos.length === 0) throw new Error('Das zurückgegebene THREE.Group/Mesh enthält keine Meshes.');
+    return dropGeoToBed(mergeGeos(geos));
+  }
+  throw new Error('build() muss THREE.BufferGeometry, THREE.Mesh oder THREE.Group zurückgeben.');
+}
+
+function compileCustomModel(id, rawCode) {
+  const cleaned = cleanLLMCode(rawCode);
+  const factory = new Function('THREE', 'BufferGeometryUtils', 'TextGeometry', 'font', `"use strict"; return (${cleaned});`);
+  const def = factory(THREE, BufferGeometryUtils, TextGeometry, state.font);
+  if (!def || typeof def.build !== 'function') {
+    throw new Error('Das Objekt benötigt mindestens eine build(p, THREE, ...)-Funktion.');
+  }
+  const params = Array.isArray(def.params) ? def.params : [];
+  const wrapped = {
+    id: id || ('custom_' + Date.now()),
+    name: def.name || 'Mein 3D-Modell',
+    cat: 'custom',
+    isCustom: true,
+    icon: def.icon || '🤖',
+    desc: def.desc || 'Eigenes / KI-generiertes Three.js Modell',
+    params,
+    rawCode,
+    build(p) {
+      const result = def.build(p, THREE, BufferGeometryUtils, TextGeometry, state.font);
+      return extractGeometryFromResult(result);
+    }
+  };
+  // Test-build once with default params to catch runtime errors immediately
+  const testParams = {};
+  for (const pm of params) testParams[pm.key] = pm.def;
+  const g = wrapped.build(testParams);
+  g.dispose();
+  return wrapped;
+}
+
+function getAllModels() {
+  return [...customCatalog, ...BUILTIN_CATALOG];
+}
+function findModelDef(id) {
+  return getAllModels().find(m => m.id === id);
+}
+loadCustomModels();
+
+// ============================================================================
+// THREE.JS SCENE & PRINT BED
+// ============================================================================
+const container = document.getElementById('canvas-container');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1017);
+
+const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.5, 4000);
+camera.position.set(170, -180, 145);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(container.clientWidth, container.clientHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.localClippingEnabled = true;
+container.appendChild(renderer.domElement);
+
+const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 5000);
+
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.85));
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.35);
+dirLight.position.set(140, -120, 260);
+dirLight.castShadow = true;
+dirLight.shadow.mapSize.set(2048, 2048);
+dirLight.shadow.camera.left = -200; dirLight.shadow.camera.right = 200;
+dirLight.shadow.camera.top = 200; dirLight.shadow.camera.bottom = -200;
+scene.add(dirLight);
+const rimLight = new THREE.DirectionalLight(0x93c5fd, 0.45);
+rimLight.position.set(-160, 140, 100);
+scene.add(rimLight);
+
+const orbit = new OrbitControls(camera, renderer.domElement);
+orbit.enableDamping = true; orbit.dampingFactor = 0.08; orbit.target.set(0, 0, 20);
+
+const transformControls = new TransformControls(camera, renderer.domElement);
+transformControls.addEventListener('dragging-changed', (e) => { orbit.enabled = !e.value; });
+transformControls.addEventListener('objectChange', () => {
+  syncTransformInputsFromSelection(); updateStatsForSelection(); updateSliceRange();
+});
+scene.add(transformControls);
+
+const bedGroup = new THREE.Group();
+scene.add(bedGroup);
+
+function rebuildPrintBed() {
+  while (bedGroup.children.length) {
+    const c = bedGroup.children[0]; bedGroup.remove(c); if (c.geometry) c.geometry.dispose();
+  }
+  const w = state.bedWidth, d = state.bedDepth;
+  const plate = new THREE.Mesh(new THREE.BoxGeometry(w, d, 3), new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.75, metalness: 0.2 }));
+  plate.position.set(0, 0, -1.55); plate.receiveShadow = true; bedGroup.add(plate);
+  const border = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, d, 0.2)), new THREE.LineBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.7 }));
+  border.position.set(0, 0, 0.05); bedGroup.add(border);
+
+  const minor = [], major = [];
+  for (let x = -w / 2; x <= w / 2; x += 10) (Math.abs(Math.round(x)) % 50 === 0 ? major : minor).push(x, -d / 2, 0.03, x, d / 2, 0.03);
+  for (let y = -d / 2; y <= d / 2; y += 10) (Math.abs(Math.round(y)) % 50 === 0 ? major : minor).push(-w / 2, y, 0.03, w / 2, y, 0.03);
+  const g1 = new THREE.BufferGeometry(); g1.setAttribute('position', new THREE.Float32BufferAttribute(minor, 3));
+  bedGroup.add(new THREE.LineSegments(g1, new THREE.LineBasicMaterial({ color: 0x334155, transparent: true, opacity: 0.5 })));
+  const g2 = new THREE.BufferGeometry(); g2.setAttribute('position', new THREE.Float32BufferAttribute(major, 3));
+  bedGroup.add(new THREE.LineSegments(g2, new THREE.LineBasicMaterial({ color: 0x475569, transparent: true, opacity: 0.9 })));
+
+  const axes = new THREE.AxesHelper(22); axes.position.set(-w / 2, -d / 2, 0.2); bedGroup.add(axes);
+}
+rebuildPrintBed();
+
+// ============================================================================
+// MATERIALS & OVERHANG CHECK
+// ============================================================================
+function applyOverhangVertexColors(obj) {
+  obj.mesh.updateMatrixWorld(true);
+  const geo = obj.mesh.geometry, pos = geo.attributes.position;
+  const colors = new Float32Array(pos.count * 3);
+  const base = new THREE.Color(state.activeColor), warn = new THREE.Color(0xef4444), mid = new THREE.Color(0xf59e0b);
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i += 3) {
+    v0.fromBufferAttribute(pos, i).applyMatrix4(obj.mesh.matrixWorld);
+    v1.fromBufferAttribute(pos, i + 1).applyMatrix4(obj.mesh.matrixWorld);
+    v2.fromBufferAttribute(pos, i + 2).applyMatrix4(obj.mesh.matrixWorld);
+    n.crossVectors(e1.subVectors(v1, v0), e2.subVectors(v2, v0)).normalize();
+    const minZ = Math.min(v0.z, v1.z, v2.z);
+    let col = base;
+    if (minZ > 0.35) { if (n.z < -0.707) col = warn; else if (n.z < -0.5) col = mid; }
+    for (let k = 0; k < 3; k++) { colors[(i + k) * 3] = col.r; colors[(i + k) * 3 + 1] = col.g; colors[(i + k) * 3 + 2] = col.b; }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
+function createMaterialForObject(obj) {
+  const color = new THREE.Color(state.activeColor);
+  if (state.viewMode === 'wire') return new THREE.MeshStandardMaterial({ color, wireframe: true, clippingPlanes: [clipPlane] });
+  if (state.viewMode === 'xray') return new THREE.MeshPhysicalMaterial({ color, transparent: true, opacity: 0.42, depthWrite: false, side: THREE.DoubleSide, clippingPlanes: [clipPlane] });
+  if (state.viewMode === 'overhang') {
+    applyOverhangVertexColors(obj);
+    return new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, side: THREE.DoubleSide, clippingPlanes: [clipPlane], clipShadows: true });
+  }
+  return new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.08, side: THREE.DoubleSide, clippingPlanes: [clipPlane], clipShadows: true });
+}
+
+function refreshAllMaterials() {
+  for (const obj of state.objects) {
+    const old = obj.mesh.material; obj.mesh.material = createMaterialForObject(obj); if (old) old.dispose();
+  }
+}
+
+// ============================================================================
+// OBJECT MANAGEMENT
+// ============================================================================
+function getSelectedObject() { return state.objects.find(o => o.id === state.selectedId) || null; }
+
+function addModelToBed(modelId, replaceSingle = false) {
+  const def = findModelDef(modelId); if (!def) return;
+  const params = {}; for (const pm of def.params) params[pm.key] = pm.def;
+  const geo = toCleanNonIndexed(def.build(params));
+
+  if (replaceSingle && state.objects.length === 1 && !getSelectedObject()?.isImported) {
+    const obj = getSelectedObject();
+    obj.modelId = modelId; obj.name = def.name; obj.params = params;
+    obj.mesh.geometry.dispose(); obj.mesh.geometry = geo;
+    obj.mesh.position.set(0, 0, 0); obj.mesh.rotation.set(0, 0, 0); obj.mesh.scale.set(1, 1, 1);
+    dropObjectToBed(obj); selectObject(obj.id); return;
+  }
+
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  if (state.objects.length > 0) mesh.position.set((state.objects.length % 4) * 45 - 45, (Math.floor(state.objects.length / 4) % 3) * 45 - 20, 0);
+  scene.add(mesh);
+
+  const newObj = { id: state.nextId++, name: def.name, modelId, params, isImported: false, mesh };
+  state.objects.push(newObj);
+  mesh.material = createMaterialForObject(newObj);
+  dropObjectToBed(newObj); selectObject(newObj.id);
+  showToast(`"${def.name}" aufs Druckbett gelegt`);
+}
+
+function addImportedSTL(name, rawGeo) {
+  const geo = dropGeoToBed(toCleanNonIndexed(rawGeo), true);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial());
+  mesh.castShadow = true; mesh.receiveShadow = true; scene.add(mesh);
+  const newObj = { id: state.nextId++, name: name.replace(/\.stl$/i, ''), modelId: null, params: null, isImported: true, mesh };
+  state.objects.push(newObj);
+  mesh.material = createMaterialForObject(newObj);
+  dropObjectToBed(newObj); selectObject(newObj.id);
+  showToast(`STL "${newObj.name}" importiert`);
+}
+
+function rebuildSelectedModelGeometry() {
+  const obj = getSelectedObject();
+  if (!obj || obj.isImported || !obj.modelId) return;
+  const def = findModelDef(obj.modelId); if (!def) return;
+  const old = obj.mesh.geometry;
+  obj.mesh.geometry = toCleanNonIndexed(def.build(obj.params));
+  old.dispose();
+  if (state.viewMode === 'overhang') applyOverhangVertexColors(obj);
+  dropObjectToBed(obj); updateStatsForSelection(); updateSliceRange();
+}
+
+function selectObject(id) {
+  state.selectedId = id;
+  const obj = getSelectedObject();
+  if (obj && currentGizmo !== 'none') transformControls.attach(obj.mesh);
+  else transformControls.detach();
+  renderCatalog(); renderBedChips(); renderParamsPanel(); syncTransformInputsFromSelection(); updateStatsForSelection(); updateSliceRange();
+}
+
+function removeObject(id) {
+  const idx = state.objects.findIndex(o => o.id === id); if (idx === -1) return;
+  const [obj] = state.objects.splice(idx, 1);
+  if (transformControls.object === obj.mesh) transformControls.detach();
+  scene.remove(obj.mesh); obj.mesh.geometry.dispose(); obj.mesh.material.dispose();
+  if (state.selectedId === id) state.selectedId = state.objects.length ? state.objects[state.objects.length - 1].id : null;
+  selectObject(state.selectedId);
+}
+
+function dropObjectToBed(obj) {
+  if (!obj) return;
+  obj.mesh.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(obj.mesh);
+  if (!box.isEmpty()) obj.mesh.position.z -= box.min.z;
+  if (state.viewMode === 'overhang') applyOverhangVertexColors(obj);
+  syncTransformInputsFromSelection(); updateStatsForSelection();
+}
+
+function autoArrangeBed() {
+  if (!state.objects.length) return;
+  const pad = 12; let cx = -state.bedWidth / 2 + pad, cy = -state.bedDepth / 2 + pad, rowD = 0;
+  for (const obj of state.objects) {
+    obj.mesh.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(obj.mesh), size = new THREE.Vector3(), center = new THREE.Vector3();
+    box.getSize(size); box.getCenter(center);
+    if (cx + size.x > state.bedWidth / 2 - pad) { cx = -state.bedWidth / 2 + pad; cy += rowD + pad; rowD = 0; }
+    obj.mesh.position.x += (cx + size.x / 2) - center.x;
+    obj.mesh.position.y += (cy + size.y / 2) - center.y;
+    dropObjectToBed(obj); cx += size.x + pad; rowD = Math.max(rowD, size.y);
+  }
+  syncTransformInputsFromSelection(); showToast('Druckbett sortiert');
+}
+
+// ============================================================================
+// STATS & STL EXPORT
+// ============================================================================
+function updateStatsForSelection() {
+  const obj = getSelectedObject();
+  const ids = ['stat-dims', 'stat-vol', 'stat-tris', 'stat-overhang', 'stat-weight', 'stat-length', 'stat-time', 'stat-cost'];
+  if (!obj) { ids.forEach(i => document.getElementById(i).textContent = '-'); return; }
+
+  obj.mesh.updateMatrixWorld(true);
+  const pos = obj.mesh.geometry.attributes.position;
+  const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+  let vol = 0, area = 0, ohArea = 0;
+  for (let i = 0; i < pos.count; i += 3) {
+    v0.fromBufferAttribute(pos, i).applyMatrix4(obj.mesh.matrixWorld);
+    v1.fromBufferAttribute(pos, i + 1).applyMatrix4(obj.mesh.matrixWorld);
+    v2.fromBufferAttribute(pos, i + 2).applyMatrix4(obj.mesh.matrixWorld);
+    vol += v0.dot(e1.crossVectors(v1, v2)) / 6.0;
+    n.crossVectors(e1.subVectors(v1, v0), e2.subVectors(v2, v0));
+    const ta = 0.5 * n.length(); area += ta;
+    if (ta > 0) n.divideScalar(ta * 2);
+    if (Math.min(v0.z, v1.z, v2.z) > 0.35 && n.z < -0.707) ohArea += ta;
+  }
+  const box = new THREE.Box3().setFromObject(obj.mesh), dims = new THREE.Vector3(); box.getSize(dims);
+  const volCm3 = Math.abs(vol) / 1000, areaCm2 = area / 100, ohPct = area > 0 ? (ohArea / area) * 100 : 0;
+
+  document.getElementById('stat-dims').textContent = `${dims.x.toFixed(1)}×${dims.y.toFixed(1)}×${dims.z.toFixed(1)} mm`;
+  document.getElementById('stat-vol').textContent = `${volCm3.toFixed(2)} cm³`;
+  document.getElementById('stat-tris').textContent = (pos.count / 3).toLocaleString('de-DE');
+  document.getElementById('stat-overhang').textContent = `${ohPct.toFixed(1)} %`;
+
+  const adv = document.getElementById('overhang-advice');
+  if (ohPct > 3.5) { adv.className = 'badge-warn'; adv.textContent = `⚠️ ${ohPct.toFixed(1)}% Überhänge (>45°). Supports im Slicer prüfen!`; }
+  else { adv.className = 'badge-ok'; adv.textContent = '✅ Gut druckbar – kaum/keine Supports nötig.'; }
+
+  const dens = parseFloat(document.getElementById('mat-select').value);
+  const price = parseFloat(document.getElementById('mat-price').value) || 22;
+  const infill = parseFloat(document.getElementById('infill-slider').value) / 100;
+  const shell = Math.min(volCm3, areaCm2 * 0.12);
+  const effVol = shell + Math.max(0, volCm3 - shell) * infill;
+  const g = effVol * dens, mins = Math.max(2, Math.round((effVol / 7.5 + dims.z / 300) * 60));
+
+  document.getElementById('stat-weight').textContent = `${g.toFixed(1)} g`;
+  document.getElementById('stat-length').textContent = `${(effVol / 2.405).toFixed(2)} m`;
+  document.getElementById('stat-cost').textContent = `${((g / 1000) * price).toFixed(2)} €`;
+  document.getElementById('stat-time').textContent = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`;
+}
+
+function generateSTLBuffer(meshes, ascii = false) {
+  const tris = [], v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+  for (const mesh of meshes) {
+    mesh.updateMatrixWorld(true);
+    const pos = (mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry).attributes.position;
+    for (let i = 0; i < pos.count; i += 3) {
+      v0.fromBufferAttribute(pos, i).applyMatrix4(mesh.matrixWorld);
+      v1.fromBufferAttribute(pos, i + 1).applyMatrix4(mesh.matrixWorld);
+      v2.fromBufferAttribute(pos, i + 2).applyMatrix4(mesh.matrixWorld);
+      n.crossVectors(e1.subVectors(v1, v0), e2.subVectors(v2, v0)).normalize();
+      tris.push([n.x, n.y, n.z, v0.x, v0.y, v0.z, v1.x, v1.y, v1.z, v2.x, v2.y, v2.z]);
+    }
+  }
+  if (ascii) {
+    let s = 'solid Studio\n';
+    for (const t of tris) s += `  facet normal ${t[0]} ${t[1]} ${t[2]}\n    outer loop\n      vertex ${t[3]} ${t[4]} ${t[5]}\n      vertex ${t[6]} ${t[7]} ${t[8]}\n      vertex ${t[9]} ${t[10]} ${t[11]}\n    endloop\n  endfacet\n`;
+    return new Blob([s + 'endsolid Studio\n'], { type: 'text/plain' });
+  }
+  const buf = new ArrayBuffer(84 + tris.length * 50), dv = new DataView(buf);
+  const hdr = '3D-Druck Studio Binary STL (mm)';
+  for (let i = 0; i < hdr.length; i++) dv.setUint8(i, hdr.charCodeAt(i));
+  dv.setUint32(80, tris.length, true);
+  let off = 84;
+  for (const t of tris) {
+    for (let k = 0; k < 12; k++) { dv.setFloat32(off, t[k], true); off += 4; }
+    dv.setUint16(off, 0, true); off += 2;
+  }
+  return new Blob([buf], { type: 'application/octet-stream' });
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ============================================================================
+// UI RENDERING & EVENTS
+// ============================================================================
+function renderCatalog() {
+  const all = getAllModels();
+  document.getElementById('model-count-badge').textContent = `${all.length} Modelle`;
+  const q = state.search.toLowerCase().trim();
+  const filtered = all.filter(m => (state.category === 'all' || m.cat === state.category) && (!q || m.name.toLowerCase().includes(q) || m.desc.toLowerCase().includes(q)));
+
+  const list = document.getElementById('catalog-list');
+  list.innerHTML = '';
+
+  const cta = document.createElement('div');
+  cta.className = 'create-custom-cta';
+  cta.innerHTML = `<div><div style="font-weight:700; color:#ddd6fe;">✨ Eigenes / KI-Modell erstellen</div><div style="font-size:10.5px; color:var(--text-muted);">Three.js Pre-Prompt kopieren & einfügen</div></div><span style="font-size:16px;">🤖</span>`;
+  cta.onclick = () => openCustomModal(null);
+  list.appendChild(cta);
+
+  const sel = getSelectedObject();
+  for (const m of filtered) {
+    const card = document.createElement('div');
+    card.className = 'model-card' + (sel && sel.modelId === m.id ? ' selected' : '') + (m.isCustom ? ' is-custom' : '');
+    card.innerHTML = `
+      <div class="model-card-top">
+        <div class="model-icon">${m.icon}</div>
+        <div class="model-card-actions">
+          ${m.isCustom ? `<button class="mini-btn edit" title="Code bearbeiten">✏️</button><button class="mini-btn del" title="Löschen">×</button>` : ''}
+          <button class="mini-btn add" title="Als weiteres Teil aufs Bett">+</button>
+        </div>
+      </div>
+      <div class="model-name">${m.name}</div>
+      <div class="model-cat">${m.isCustom ? 'EIGENES / KI' : m.cat.toUpperCase()}</div>
+    `;
+    card.addEventListener('click', (e) => {
+      if (e.target.closest('.add')) addModelToBed(m.id, false);
+      else if (e.target.closest('.edit')) openCustomModal(m.id);
+      else if (e.target.closest('.del')) {
+        customCatalog = customCatalog.filter(c => c.id !== m.id);
+        saveCustomModelsToStorage(); renderCatalog(); showToast('Modell gelöscht');
+      } else addModelToBed(m.id, true);
+    });
+    list.appendChild(card);
+  }
+}
+
+function renderBedChips() {
+  const bar = document.getElementById('bed-objects-bar');
+  if (!state.objects.length) { bar.innerHTML = '<span style="color:var(--text-muted); font-size:11px;">Druckbett leer</span>'; return; }
+  bar.innerHTML = '';
+  for (const obj of state.objects) {
+    const chip = document.createElement('div');
+    chip.className = 'bed-chip' + (obj.id === state.selectedId ? ' active' : '');
+    chip.innerHTML = `<span>${obj.name}</span><span class="bed-chip-del">×</span>`;
+    chip.onclick = (e) => e.target.classList.contains('bed-chip-del') ? removeObject(obj.id) : selectObject(obj.id);
+    bar.appendChild(chip);
+  }
+}
+
+function renderParamsPanel() {
+  const obj = getSelectedObject();
+  const titleEl = document.getElementById('active-model-title');
+  const descEl = document.getElementById('active-model-desc');
+  const fieldsEl = document.getElementById('params-fields');
+  const editBtn = document.getElementById('btn-edit-custom-active');
+  fieldsEl.innerHTML = ''; editBtn.style.display = 'none';
+
+  if (!obj) { titleEl.textContent = 'Kein Modell'; descEl.textContent = 'Modell links wählen oder STL ablegen.'; return; }
+  if (obj.isImported) { titleEl.textContent = `STL: ${obj.name}`; descEl.textContent = 'Importierte STL-Datei.'; return; }
+
+  const def = findModelDef(obj.modelId);
+  if (!def) return;
+  titleEl.textContent = `${def.icon} ${def.name}`;
+  descEl.textContent = def.desc;
+  if (def.isCustom) {
+    editBtn.style.display = 'inline-flex';
+    editBtn.onclick = () => openCustomModal(def.id);
+  }
+
+  for (const p of def.params) {
+    const row = document.createElement('div'); row.className = 'param-row';
+    if (p.type === 'text') {
+      row.innerHTML = `<div class="param-header"><span>${p.label}</span></div><input type="text" class="input-dark" value="${obj.params[p.key]}" maxlength="20">`;
+      row.querySelector('input').addEventListener('input', (e) => { obj.params[p.key] = e.target.value; rebuildSelectedModelGeometry(); });
+    } else {
+      row.innerHTML = `<div class="param-header"><span>${p.label}</span><span class="param-val">${obj.params[p.key]}</span></div><input type="range" min="${p.min}" max="${p.max}" step="${p.step}" value="${obj.params[p.key]}">`;
+      const sl = row.querySelector('input'), vs = row.querySelector('.param-val');
+      sl.addEventListener('input', () => { obj.params[p.key] = parseFloat(sl.value); vs.textContent = sl.value; rebuildSelectedModelGeometry(); });
+    }
+    fieldsEl.appendChild(row);
+  }
+}
+
+// ============================================================================
+// CUSTOM MODAL HANDLERS
+// ============================================================================
+const modalEl = document.getElementById('custom-modal');
+const ideaInp = document.getElementById('llm-idea-input');
+const prepromptEl = document.getElementById('preprompt-preview');
+const codeEditor = document.getElementById('custom-code-editor');
+const errBox = document.getElementById('custom-error-box');
+
+function updatePrePrompt() { prepromptEl.value = buildPrePrompt(ideaInp.value); }
+ideaInp.addEventListener('input', updatePrePrompt);
+updatePrePrompt();
+
+function openCustomModal(editId) {
+  state.editingCustomId = editId;
+  errBox.classList.remove('show');
+  if (editId) {
+    const def = customCatalog.find(c => c.id === editId);
+    codeEditor.value = def ? def.rawCode : EXAMPLE_CUSTOM_CODE;
+  } else if (!codeEditor.value.trim()) {
+    codeEditor.value = EXAMPLE_CUSTOM_CODE;
+  }
+  modalEl.classList.add('open');
+}
+
+document.getElementById('btn-open-studio').onclick = () => openCustomModal(null);
+document.getElementById('btn-close-modal').onclick = () => modalEl.classList.remove('open');
+document.getElementById('btn-load-example').onclick = () => { codeEditor.value = EXAMPLE_CUSTOM_CODE; errBox.classList.remove('show'); };
+
+document.getElementById('btn-copy-preprompt').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(prepromptEl.value);
+    showToast('📋 Three.js Pre-Prompt kopiert! Jetzt in ChatGPT/Claude einfügen.');
+  } catch {
+    prepromptEl.select(); document.execCommand('copy');
+    showToast('📋 Pre-Prompt kopiert!');
+  }
+};
+
+function testOrSaveCustom(shouldSave) {
+  errBox.classList.remove('show');
+  try {
+    const id = state.editingCustomId || ('custom_' + Date.now());
+    const compiled = compileCustomModel(id, codeEditor.value);
+    const existingIdx = customCatalog.findIndex(c => c.id === id);
+
+    if (shouldSave) {
+      if (existingIdx >= 0) customCatalog[existingIdx] = compiled;
+      else customCatalog.unshift(compiled);
+      saveCustomModelsToStorage();
+      renderCatalog();
+      addModelToBed(compiled.id, false);
+      modalEl.classList.remove('open');
+      showToast(`✅ "${compiled.name}" gespeichert & geladen!`);
+    } else {
+      // Live temporary preview without saving to localStorage yet
+      const tempId = '__live_preview';
+      compiled.id = tempId;
+      const tmpIdx = customCatalog.findIndex(c => c.id === tempId);
+      if (tmpIdx >= 0) customCatalog[tmpIdx] = compiled; else customCatalog.unshift(compiled);
+      addModelToBed(tempId, false);
+      modalEl.classList.remove('open');
+      showToast(`▶ Vorschau "${compiled.name}" geladen`);
+    }
+  } catch (err) {
+    errBox.textContent = 'Fehler im Three.js Code:\n' + err.message;
+    errBox.classList.add('show');
+  }
+}
+
+document.getElementById('btn-test-custom').onclick = () => testOrSaveCustom(false);
+document.getElementById('btn-save-custom').onclick = () => testOrSaveCustom(true);
+
+// ============================================================================
+// TRANSFORM, SLICE, VIEWPORT CONTROLS
+// ============================================================================
+const tfIds = {
+  px: document.getElementById('tf-pos-x'), py: document.getElementById('tf-pos-y'), pz: document.getElementById('tf-pos-z'),
+  rx: document.getElementById('tf-rot-x'), ry: document.getElementById('tf-rot-y'), rz: document.getElementById('tf-rot-z'),
+  sx: document.getElementById('tf-scl-x'), sy: document.getElementById('tf-scl-y'), sz: document.getElementById('tf-scl-z'),
+  uniform: document.getElementById('tf-uniform')
+};
+function syncTransformInputsFromSelection() {
+  const o = getSelectedObject(); if (!o) return;
+  const m = o.mesh;
+  tfIds.px.value = m.position.x.toFixed(1); tfIds.py.value = m.position.y.toFixed(1); tfIds.pz.value = m.position.z.toFixed(1);
+  tfIds.rx.value = Math.round(THREE.MathUtils.radToDeg(m.rotation.x));
+  tfIds.ry.value = Math.round(THREE.MathUtils.radToDeg(m.rotation.y));
+  tfIds.rz.value = Math.round(THREE.MathUtils.radToDeg(m.rotation.z));
+  tfIds.sx.value = Math.round(m.scale.x * 100); tfIds.sy.value = Math.round(m.scale.y * 100); tfIds.sz.value = Math.round(m.scale.z * 100);
+}
+function applyTF(axis = null) {
+  const o = getSelectedObject(); if (!o) return;
+  o.mesh.position.set(+tfIds.px.value || 0, +tfIds.py.value || 0, +tfIds.pz.value || 0);
+  o.mesh.rotation.set(THREE.MathUtils.degToRad(+tfIds.rx.value || 0), THREE.MathUtils.degToRad(+tfIds.ry.value || 0), THREE.MathUtils.degToRad(+tfIds.rz.value || 0));
+  if (tfIds.uniform.checked && axis) tfIds.sx.value = tfIds.sy.value = tfIds.sz.value = tfIds['s' + axis].value;
+  o.mesh.scale.set((+tfIds.sx.value || 100) / 100, (+tfIds.sy.value || 100) / 100, (+tfIds.sz.value || 100) / 100);
+  if (state.viewMode === 'overhang') applyOverhangVertexColors(o);
+  updateStatsForSelection(); updateSliceRange();
+}
+[tfIds.px, tfIds.py, tfIds.pz, tfIds.rx, tfIds.ry, tfIds.rz].forEach(el => el.addEventListener('change', () => applyTF()));
+['x', 'y', 'z'].forEach(a => tfIds['s' + a].addEventListener('change', () => applyTF(a)));
+
+document.getElementById('rot-x-90').onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.rotation.x += Math.PI / 2; dropObjectToBed(o); } };
+document.getElementById('rot-y-90').onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.rotation.y += Math.PI / 2; dropObjectToBed(o); } };
+document.getElementById('rot-z-90').onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.rotation.z += Math.PI / 2; dropObjectToBed(o); } };
+['50', '100', '150'].forEach(p => document.getElementById('scl-' + p).onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.scale.setScalar(p / 100); dropObjectToBed(o); } });
+['x', 'y', 'z'].forEach(a => document.getElementById('mirror-' + a).onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.scale[a] *= -1; dropObjectToBed(o); } });
+
+const sliceSlider = document.getElementById('slice-slider'), sliceVal = document.getElementById('slice-val');
+function updateSliceRange() {
+  let maxZ = 10;
+  for (const o of state.objects) { o.mesh.updateMatrixWorld(true); const b = new THREE.Box3().setFromObject(o.mesh); if (!b.isEmpty()) maxZ = Math.max(maxZ, b.max.z); }
+  const atMax = +sliceSlider.value >= +sliceSlider.max - 0.6;
+  sliceSlider.max = (maxZ + 2).toFixed(1);
+  if (atMax) sliceSlider.value = sliceSlider.max;
+  applySlice();
+}
+function applySlice() {
+  const v = +sliceSlider.value, m = +sliceSlider.max;
+  if (v >= m - 0.5) { clipPlane.constant = 5000; sliceVal.textContent = 'MAX'; }
+  else { clipPlane.constant = v; sliceVal.textContent = `${v.toFixed(1)}mm`; }
+}
+sliceSlider.addEventListener('input', applySlice);
+
+document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.tab-btn,.tab-content').forEach(x => x.classList.remove('active'));
+  b.classList.add('active'); document.getElementById('tab-' + b.dataset.tab).classList.add('active');
+}));
+document.getElementById('search-input').addEventListener('input', (e) => { state.search = e.target.value; renderCatalog(); });
+document.querySelectorAll('.cat-pill').forEach(p => p.addEventListener('click', () => {
+  document.querySelectorAll('.cat-pill').forEach(x => x.classList.remove('active'));
+  p.classList.add('active'); state.category = p.dataset.cat; renderCatalog();
+}));
+document.getElementById('printer-select').addEventListener('change', (e) => {
+  const [w, d] = e.target.value.split(',').map(Number); state.bedWidth = w; state.bedDepth = d; rebuildPrintBed();
+});
+
+let currentGizmo = 'none';
+function setGizmo(m) {
+  currentGizmo = m;
+  ['none', 'translate', 'rotate', 'scale'].forEach(k => document.getElementById('gizmo-' + k).classList.toggle('active', k === m));
+  const o = getSelectedObject();
+  if (m === 'none' || !o) transformControls.detach(); else { transformControls.setMode(m); transformControls.attach(o.mesh); }
+}
+['none', 'translate', 'rotate', 'scale'].forEach(m => document.getElementById('gizmo-' + m).onclick = () => setGizmo(m));
+
+function setView(m) {
+  state.viewMode = m;
+  ['solid', 'wire', 'xray', 'overhang'].forEach(k => document.getElementById('view-' + k).classList.toggle('active', k === m));
+  refreshAllMaterials();
+}
+['solid', 'wire', 'xray', 'overhang'].forEach(m => document.getElementById('view-' + m).onclick = () => setView(m));
+
+document.getElementById('btn-drop-bed').onclick = () => dropObjectToBed(getSelectedObject());
+document.getElementById('btn-center-bed').onclick = () => { const o = getSelectedObject(); if (o) { o.mesh.position.x = 0; o.mesh.position.y = 0; dropObjectToBed(o); } };
+document.getElementById('btn-duplicate').onclick = () => {
+  const o = getSelectedObject(); if (!o) return;
+  const mesh = new THREE.Mesh(o.mesh.geometry.clone(), new THREE.MeshStandardMaterial());
+  mesh.castShadow = true; mesh.receiveShadow = true;
+  mesh.position.copy(o.mesh.position).add(new THREE.Vector3(35, 20, 0));
+  mesh.rotation.copy(o.mesh.rotation); mesh.scale.copy(o.mesh.scale); scene.add(mesh);
+  const dup = { id: state.nextId++, name: o.name + ' (Kopie)', modelId: o.modelId, params: o.params ? { ...o.params } : null, isImported: o.isImported, mesh };
+  state.objects.push(dup); mesh.material = createMaterialForObject(dup); selectObject(dup.id);
+};
+document.getElementById('btn-auto-arrange').onclick = autoArrangeBed;
+document.getElementById('btn-clear-bed').onclick = () => { while (state.objects.length) removeObject(state.objects[0].id); };
+document.getElementById('btn-reset-params').onclick = () => {
+  const o = getSelectedObject(); if (!o || !o.modelId) return;
+  const def = findModelDef(o.modelId); if (!def) return;
+  def.params.forEach(p => o.params[p.key] = p.def);
+  rebuildSelectedModelGeometry(); renderParamsPanel();
+};
+
+document.getElementById('cam-iso').onclick = () => { camera.position.set(170, -180, 145); orbit.target.set(0, 0, 20); orbit.update(); };
+document.getElementById('cam-top').onclick = () => { camera.position.set(0, -0.01, 280); orbit.target.set(0, 0, 0); orbit.update(); };
+document.getElementById('cam-front').onclick = () => { camera.position.set(0, -240, 50); orbit.target.set(0, 0, 30); orbit.update(); };
+document.getElementById('cam-side').onclick = () => { camera.position.set(240, 0, 50); orbit.target.set(0, 0, 30); orbit.update(); };
+
+document.querySelectorAll('.swatch').forEach(sw => sw.addEventListener('click', () => {
+  document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
+  sw.classList.add('active'); state.activeColor = sw.dataset.color;
+  document.getElementById('custom-color-picker').value = state.activeColor; refreshAllMaterials();
+}));
+document.getElementById('custom-color-picker').addEventListener('input', (e) => {
+  state.activeColor = e.target.value; document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active')); refreshAllMaterials();
+});
+
+document.getElementById('mat-select').addEventListener('change', updateStatsForSelection);
+document.getElementById('mat-price').addEventListener('input', updateStatsForSelection);
+document.getElementById('infill-slider').addEventListener('input', (e) => { document.getElementById('infill-val').textContent = e.target.value + '%'; updateStatsForSelection(); });
+
+document.getElementById('btn-export-selected').onclick = () => {
+  const o = getSelectedObject(); if (!o) return showToast('Kein Objekt gewählt');
+  const name = o.name.toLowerCase().replace(/[^a-z0-9äöüß_-]+/gi, '_');
+  downloadBlob(generateSTLBuffer([o.mesh], document.getElementById('export-ascii').checked), `${name}.stl`);
+  showToast(`Exportiert: ${name}.stl`);
+};
+document.getElementById('btn-export-all').onclick = () => {
+  if (!state.objects.length) return showToast('Druckbett leer');
+  downloadBlob(generateSTLBuffer(state.objects.map(o => o.mesh), document.getElementById('export-ascii').checked), `druckbett_${state.objects.length}_teile.stl`);
+  showToast('Ganzes Druckbett exportiert!');
+};
+
+const stlLoader = new STLLoader();
+function handleFiles(files) {
+  for (const f of files) {
+    if (!f.name.toLowerCase().endsWith('.stl')) continue;
+    const r = new FileReader(); r.onload = (ev) => addImportedSTL(f.name, stlLoader.parse(ev.target.result)); r.readAsArrayBuffer(f);
+  }
+}
+document.getElementById('stl-upload-input').addEventListener('change', (e) => { handleFiles(e.target.files); e.target.value = ''; });
+const vpWrap = document.getElementById('viewport-wrap'), dropOv = document.getElementById('drop-overlay');
+vpWrap.addEventListener('dragover', (e) => { e.preventDefault(); dropOv.classList.add('visible'); });
+vpWrap.addEventListener('dragleave', () => dropOv.classList.remove('visible'));
+vpWrap.addEventListener('drop', (e) => { e.preventDefault(); dropOv.classList.remove('visible'); handleFiles(e.dataTransfer.files); });
+
+const raycaster = new THREE.Raycaster(), ptr = new THREE.Vector2(); let downPos = { x: 0, y: 0 };
+renderer.domElement.addEventListener('pointerdown', (e) => downPos = { x: e.clientX, y: e.clientY });
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (Math.hypot(e.clientX - downPos.x, e.clientY - downPos.y) > 4 || transformControls.dragging) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ptr.x = ((e.clientX - r.left) / r.width) * 2 - 1; ptr.y = -((e.clientY - r.top) / r.height) * 2 + 1;
+  raycaster.setFromCamera(ptr, camera);
+  const hits = raycaster.intersectObjects(state.objects.map(o => o.mesh), false);
+  if (hits.length) { const f = state.objects.find(o => o.mesh === hits[0].object); if (f) selectObject(f.id); }
+});
+
+window.addEventListener('keydown', (e) => {
+  if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+  if (e.key === 'g' || e.key === 'G') setGizmo('translate');
+  if (e.key === 'r' || e.key === 'R') setGizmo('rotate');
+  if (e.key === 's' || e.key === 'S') setGizmo('scale');
+  if (e.key === 'Escape') setGizmo('none');
+  if (e.key === 'f' || e.key === 'F') dropObjectToBed(getSelectedObject());
+  if (e.key === 'Delete' || e.key === 'Backspace') if (state.selectedId) removeObject(state.selectedId);
+});
+
+let toastTimer;
+function showToast(msg) {
+  const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
+}
+
+window.addEventListener('resize', () => {
+  camera.aspect = container.clientWidth / container.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(container.clientWidth, container.clientHeight);
+});
+(function animate() { requestAnimationFrame(animate); orbit.update(); renderer.render(scene, camera); })();
+
+renderCatalog();
+addModelToBed('herringbone-gear', false);
+new FontLoader().load('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/fonts/helvetiker_bold.typeface.json', (font) => {
+  state.font = font;
+  const sel = getSelectedObject();
+  if (sel && sel.modelId === 'keychain-text') rebuildSelectedModelGeometry();
+});
+</script>
+</body>
+</html>
