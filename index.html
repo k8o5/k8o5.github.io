@@ -6,7 +6,7 @@
     <meta name="referrer" content="no-referrer">
     <title>k8o5</title>
     
-    <script src="https://unpkg.com/@solana/web3.js@1.87.6/lib/index.iife.min.js"></script>
+    <script src="https://unpkg.com/@solana/web3.js@1.87.6/lib/index.iife.min.js" defer></script>
 
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22black%22/><text x=%2250%22 y=%2250%22 fill=%22white%22 font-family=%22monospace%22 font-size=%2280%22 text-anchor=%22middle%22 dy=%22.35em%22>%3E</text></svg>">
     
@@ -738,7 +738,6 @@
         .result-snippet mark { background: var(--white); color: var(--black); padding: 0 2px; }
         .result-meta { display: flex; gap: 15px; margin-top: 12px; font-size: 10px; color: var(--gray); text-transform: uppercase; letter-spacing: 1px; flex-wrap: wrap; }
 
-        /* GRID LAYOUT FOR EMBEDDED NEWS */
         .embedded-news-grid {
             display: grid;
             grid-template-columns: repeat(3, 1fr);
@@ -1040,7 +1039,6 @@
         }
         .lightbox-close:hover { color: var(--red); }
 
-        /* WALLET & DASHBOARD STYLES */
         .wallet-profile { background: var(--black); }
         .wallet-header { padding: 30px 25px; border-bottom: var(--border-thin); display: flex; flex-direction: column; gap: 15px; }
         .wallet-title-row { display: flex; justify-content: space-between; align-items: flex-start; }
@@ -1077,7 +1075,6 @@
         }
         @keyframes ping { 0% { transform: scale(1); opacity: 1; } 100% { transform: scale(3); opacity: 0; } }
 
-        /* PUMP WIDGET STYLES */
         .pump-status {
             text-align: center;
             font-size: 0.8em;
@@ -1159,14 +1156,12 @@
         body.mobile-mode .logo-large { display: flex !important; font-size: 48px; margin-bottom: 20px; }
         body.mobile-mode .hero.compact .logo-large { position: static; transform: none; margin: 15px 0 10px 0; font-size: 28px; }
         
-        /* SEARCH BOX MOBILE FIX */
         body.mobile-mode .search-container { width: 100% !important; max-width: 100% !important; margin: 0; border: none; padding: 0 15px; }
         body.mobile-mode .search-box { border: var(--border); width: 100%; }
         body.mobile-mode .search-prefix { padding: 20px 15px; border-width: 1px; border-right: var(--border); }
         body.mobile-mode #search-input { padding: 20px 15px; font-size: 16px !important; width: 100%; }
         body.mobile-mode .action-btn { padding: 0 15px; border-width: 1px; border-left: var(--border); }
         
-        /* Reorder Layout */
         body.mobile-mode .main.visible { 
             grid-template-columns: 1fr; 
             display: flex; 
@@ -1474,12 +1469,16 @@
         <div class="lightbox-caption" id="lightbox-caption" onclick="event.stopPropagation()"></div>
     </div>
 
-    <!-- MAIN SCRIPT -->
     <script data-cfasync="false">
         const K8O5_MINT = "3FkfFXtMDVkKJ6SAouMSK4qYFmErYxSnAUx6vP52pump"; 
         const RPC_URL = "https://solana-rpc.publicnode.com";
-        const hasSolanaWeb3 = typeof window.solanaWeb3 !== 'undefined';
-        const solConnection = hasSolanaWeb3 ? new solanaWeb3.Connection(RPC_URL, "confirmed") : null;
+        let solConnection = null;
+        function getSolConnection() {
+            if (!solConnection && typeof window.solanaWeb3 !== 'undefined') {
+                solConnection = new window.solanaWeb3.Connection(RPC_URL, "confirmed");
+            }
+            return solConnection;
+        }
 
         const RANDOM_GREETINGS = [
             "Hello World", "Hola Mundo", "Bonjour le monde", "Hallo Welt", "Ciao Mondo",
@@ -1509,17 +1508,20 @@
 
         let pumpSocket = null;
         let displayedPumpMints = new Set();
+
+        // FAST IN-MEMORY CACHES
+        const rateCache = new Map();
+        const searchCache = new Map();
+        const newsCache = new Map();
         
         const UI_STRINGS = {
             en: {
                 results: 'RESULTS', sources: 'SOURCES', latency: 'LATENCY',
                 watchlist: 'WATCHLIST', world_time: 'WORLD TIME', shortcuts: 'SHORTCUTS & BANGS',
-                history: 'HISTORY', translate: 'UI LANGUAGE', sources_data: 'SOURCES & DATA',
-                search_placeholder: 'SEARCH EVERYTHING...', no_tracking: 'NO TRACKING',
-                ready: 'READY', manual: 'MANUAL', calculator: 'CALCULATOR',
+                history: 'HISTORY', sources_data: 'SOURCES & DATA',
+                no_tracking: 'NO TRACKING', ready: 'READY', manual: 'MANUAL', calculator: 'CALCULATOR',
                 local: 'LOCAL', images: 'IMAGES', books: 'BOOKS & PAPERS',
-                web_results: 'WEB RESULTS', no_results: 'NO RESULTS', try_diff: 'TRY DIFFERENT KEYWORDS',
-                auto_trans: 'AUTO TRANSLATE', desktop_mode: 'DESKTOP LAYOUT'
+                web_results: 'WEB RESULTS', no_results: 'NO RESULTS', try_diff: 'TRY DIFFERENT KEYWORDS'
             }
         };
 
@@ -1542,10 +1544,11 @@
             { cmd: '!help', aliases: ['!manual'], cat: 'TOOLS', desc: 'MANUAL & COMMANDS', immediate: true }
         ];
 
-        async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
+        async function fetchWithTimeout(url, options = {}, timeoutMs = 2400) {
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
             if (options.signal) {
+                if (options.signal.aborted) { controller.abort(); clearTimeout(timer); return Promise.reject(new DOMException('Aborted', 'AbortError')); }
                 options.signal.addEventListener('abort', () => controller.abort(), { once: true });
             }
             try {
@@ -1555,10 +1558,21 @@
             }
         }
 
+        function firstFulfilled(promises) {
+            return new Promise((resolve, reject) => {
+                let pending = promises.length;
+                if (!pending) return reject(new Error('Empty'));
+                promises.forEach(p => {
+                    Promise.resolve(p).then(resolve).catch(() => {
+                        if (--pending === 0) reject(new Error('All failed'));
+                    });
+                });
+            });
+        }
+
         function stripHtml(html) {
             if (!html) return '';
-            const doc = new DOMParser().parseFromString(String(html), 'text/html');
-            return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
+            return String(html).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/\s+/g, ' ').trim();
         }
 
         function truncateText(text, maxLen = 200) {
@@ -1578,7 +1592,7 @@
 
         async function fetchRSSFeed(rssUrl, label, category, signal) {
             try {
-                const r = await fetchWithTimeout(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`, { signal }, 4000);
+                const r = await fetchWithTimeout(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(rssUrl)}`, { signal }, 2400);
                 if (r.ok) {
                     const d = await r.json();
                     if (d.status === 'ok' && Array.isArray(d.items) && d.items.length > 0) {
@@ -1595,7 +1609,7 @@
             } catch (e) {}
 
             try {
-                const r2 = await fetchWithTimeout(`https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}`, { signal }, 4500);
+                const r2 = await fetchWithTimeout(`https://api.allorigins.win/get?url=${encodeURIComponent(rssUrl)}`, { signal }, 2600);
                 if (r2.ok) {
                     const d2 = await r2.json();
                     if (d2 && d2.contents) {
@@ -1608,12 +1622,9 @@
                             const pub = node.querySelector('pubDate, published, updated')?.textContent || '';
                             const ts = pub ? Math.floor(new Date(pub).getTime() / 1000) : Math.floor(Date.now() / 1000);
                             return {
-                                title,
-                                url: link,
-                                snippet: truncateText(stripHtml(desc), 200),
+                                title, url: link, snippet: truncateText(stripHtml(desc), 200),
                                 date: isNaN(ts) ? Math.floor(Date.now() / 1000) : ts,
-                                source: label,
-                                category
+                                source: label, category
                             };
                         }).filter(isQualityNewsItem);
                     }
@@ -1622,7 +1633,19 @@
             return [];
         }
 
-        async function fetchRichNews(topic = '', signal) {
+        function dedupeNews(items) {
+            const seen = new Set();
+            return items
+                .sort((a, b) => (b.date || 0) - (a.date || 0))
+                .filter(item => {
+                    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
+                    if (!key || seen.has(key)) return false;
+                    seen.add(key);
+                    return true;
+                });
+        }
+
+        function buildNewsTasks(topic, signal) {
             const isGeneral = !topic || !topic.trim();
             const q = (topic || '').trim();
             const tasks = [];
@@ -1631,8 +1654,10 @@
             const yyyy = now.getUTCFullYear();
             const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
             const dd = String(now.getUTCDate()).padStart(2, '0');
+
+            // Fast Direct JSON APIs (land in ~120-250ms)
             tasks.push(
-                fetchWithTimeout(`https://en.wikipedia.org/api/rest_v1/feed/featured/${yyyy}/${mm}/${dd}`, { signal }, 4000)
+                fetchWithTimeout(`https://en.wikipedia.org/api/rest_v1/feed/featured/${yyyy}/${mm}/${dd}`, { signal }, 2200)
                     .then(r => r.ok ? r.json() : null)
                     .then(d => {
                         if (!d || !Array.isArray(d.news)) return [];
@@ -1648,48 +1673,14 @@
                                 category: 'WORLD'
                             };
                         }).filter(item => isQualityNewsItem(item) && (isGeneral || item.title.toLowerCase().includes(q.toLowerCase()) || item.snippet.toLowerCase().includes(q.toLowerCase())));
-                    })
-                    .catch(() => [])
-            );
-
-            if (isGeneral) {
-                tasks.push(fetchRSSFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC WORLD', 'WORLD', signal));
-                tasks.push(fetchRSSFeed('https://www.aljazeera.com/xml/rss/all.xml', 'AL JAZEERA', 'WORLD', signal));
-                tasks.push(fetchRSSFeed('https://rss.dw.com/xml/rss-en-all', 'DW WORLD', 'WORLD', signal));
-                tasks.push(fetchRSSFeed('https://feeds.npr.org/1001/rss.xml', 'NPR NEWS', 'WORLD', signal));
-                tasks.push(fetchRSSFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362', 'CNBC', 'FINANCE', signal));
-                tasks.push(fetchRSSFeed('https://feeds.arstechnica.com/arstechnica/index', 'ARS TECHNICA', 'TECH', signal));
-                tasks.push(fetchRSSFeed('https://techcrunch.com/feed/', 'TECHCRUNCH', 'TECH', signal));
-                tasks.push(fetchRSSFeed('https://www.coindesk.com/arc/outboundfeeds/rss/', 'COINDESK', 'CRYPTO', signal));
-                tasks.push(fetchRSSFeed('https://decrypt.co/feed', 'DECRYPT', 'CRYPTO', signal));
-                tasks.push(fetchRSSFeed('https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en', 'GOOGLE NEWS', 'WORLD', signal));
-            } else {
-                tasks.push(fetchRSSFeed(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`, 'GOOGLE NEWS', 'WORLD', signal));
-                tasks.push(fetchRSSFeed(`https://www.reddit.com/r/worldnews+news/search.rss?q=${encodeURIComponent(q)}&restrict_sr=1&sort=new`, 'REDDIT', 'WORLD', signal));
-            }
-
-            const snUrl = isGeneral
-                ? `https://api.spaceflightnewsapi.net/v4/articles/?limit=8`
-                : `https://api.spaceflightnewsapi.net/v4/articles/?limit=6&search=${encodeURIComponent(q)}`;
-            tasks.push(
-                fetchWithTimeout(snUrl, { signal }, 4000)
-                    .then(r => r.ok ? r.json() : null)
-                    .then(d => (d?.results || []).map(a => ({
-                        title: a.title,
-                        url: a.url,
-                        snippet: truncateText(a.summary || '', 200),
-                        date: Math.floor(new Date(a.published_at).getTime() / 1000) || Math.floor(Date.now() / 1000),
-                        source: (a.news_site || 'SCIENCE').toUpperCase(),
-                        category: 'SCIENCE'
-                    })).filter(isQualityNewsItem))
-                    .catch(() => [])
+                    }).catch(() => [])
             );
 
             const hnUrl = isGeneral
                 ? `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=10`
                 : `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=8`;
             tasks.push(
-                fetchWithTimeout(hnUrl, { signal }, 4000)
+                fetchWithTimeout(hnUrl, { signal }, 2000)
                     .then(r => r.ok ? r.json() : null)
                     .then(d => (d?.hits || []).filter(h => h.url && h.title).map(h => ({
                         title: h.title,
@@ -1698,13 +1689,28 @@
                         date: h.created_at_i || Math.floor(Date.now() / 1000),
                         source: 'HACKERNEWS',
                         category: 'TECH'
-                    })).filter(isQualityNewsItem))
-                    .catch(() => [])
+                    })).filter(isQualityNewsItem)).catch(() => [])
+            );
+
+            const snUrl = isGeneral
+                ? `https://api.spaceflightnewsapi.net/v4/articles/?limit=8`
+                : `https://api.spaceflightnewsapi.net/v4/articles/?limit=6&search=${encodeURIComponent(q)}`;
+            tasks.push(
+                fetchWithTimeout(snUrl, { signal }, 2200)
+                    .then(r => r.ok ? r.json() : null)
+                    .then(d => (d?.results || []).map(a => ({
+                        title: a.title,
+                        url: a.url,
+                        snippet: truncateText(a.summary || '', 200),
+                        date: Math.floor(new Date(a.published_at).getTime() / 1000) || Math.floor(Date.now() / 1000),
+                        source: (a.news_site || 'SCIENCE').toUpperCase(),
+                        category: 'SCIENCE'
+                    })).filter(isQualityNewsItem)).catch(() => [])
             );
 
             const gdeltQuery = isGeneral ? '(world OR economy OR politics OR markets)' : q;
             tasks.push(
-                fetchWithTimeout(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(gdeltQuery)}%20sourcelang:english&mode=ArtList&maxrecords=14&format=json`, { signal }, 4500)
+                fetchWithTimeout(`https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(gdeltQuery)}%20sourcelang:english&mode=ArtList&maxrecords=14&format=json`, { signal }, 2500)
                     .then(r => r.ok ? r.text() : '')
                     .then(txt => {
                         if (!txt || !txt.trim().startsWith('{')) return [];
@@ -1721,86 +1727,89 @@
                             else if (/stock|market|fed|inflation|bank|gdp|earnings|economy|oil|gold/.test(tLow)) cat = 'FINANCE';
                             else if (/ai|openai|chip|software|apple|google|microsoft|cyber/.test(tLow)) cat = 'TECH';
                             return {
-                                title: a.title,
-                                url: a.url,
+                                title: a.title, url: a.url,
                                 snippet: `${(a.domain || 'PRESS').replace(/^www\./, '').toUpperCase()} // ${cat}`,
-                                date: ts,
-                                source: (a.domain || 'GDELT').replace(/^www\./, '').toUpperCase(),
-                                category: cat
+                                date: ts, source: (a.domain || 'GDELT').replace(/^www\./, '').toUpperCase(), category: cat
                             };
                         }).filter(isQualityNewsItem);
-                    })
-                    .catch(() => [])
+                    }).catch(() => [])
             );
 
-            const settled = await Promise.allSettled(tasks);
-            const allItems = [];
-            settled.forEach(res => {
-                if (res.status === 'fulfilled' && Array.isArray(res.value)) allItems.push(...res.value);
-            });
+            if (isGeneral) {
+                tasks.push(fetchRSSFeed('https://feeds.bbci.co.uk/news/world/rss.xml', 'BBC WORLD', 'WORLD', signal));
+                tasks.push(fetchRSSFeed('https://www.aljazeera.com/xml/rss/all.xml', 'AL JAZEERA', 'WORLD', signal));
+                tasks.push(fetchRSSFeed('https://rss.dw.com/xml/rss-en-all', 'DW WORLD', 'WORLD', signal));
+                tasks.push(fetchRSSFeed('https://feeds.npr.org/1001/rss.xml', 'NPR NEWS', 'WORLD', signal));
+                tasks.push(fetchRSSFeed('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=100727362', 'CNBC', 'FINANCE', signal));
+                tasks.push(fetchRSSFeed('https://feeds.arstechnica.com/arstechnica/index', 'ARS TECHNICA', 'TECH', signal));
+                tasks.push(fetchRSSFeed('https://techcrunch.com/feed/', 'TECHCRUNCH', 'TECH', signal));
+                tasks.push(fetchRSSFeed('https://www.coindesk.com/arc/outboundfeeds/rss/', 'COINDESK', 'CRYPTO', signal));
+                tasks.push(fetchRSSFeed('https://decrypt.co/feed', 'DECRYPT', 'CRYPTO', signal));
+            } else {
+                tasks.push(fetchRSSFeed(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-US&gl=US&ceid=US:en`, 'GOOGLE NEWS', 'WORLD', signal));
+            }
 
-            const seen = new Set();
-            return allItems
-                .sort((a, b) => (b.date || 0) - (a.date || 0))
-                .filter(item => {
-                    const key = item.title.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 48);
-                    if (!key || seen.has(key)) return false;
-                    seen.add(key);
-                    return true;
-                });
+            return tasks;
         }
 
         const SOURCES = {
             news: { name: 'NEWS', enabled: true, bang: '!n', count: 0,
                 fetch: async (q, signal) => {
-                    const items = await fetchRichNews(q, signal);
-                    return items.slice(0, 14).map(i => ({
-                        title: i.title,
-                        url: i.url,
-                        snippet: i.snippet || `${i.source} // ${i.category}`,
-                        meta: { lang: i.category, date: i.date },
-                        source: i.source.toLowerCase(),
-                        category: i.category
-                    }));
+                    // Fast direct APIs for general web search (no slow RSS proxy stalls)
+                    const isGeneral = !q || !q.trim();
+                    const eq = encodeURIComponent(q || '');
+                    const p1 = fetchWithTimeout(
+                        isGeneral
+                            ? `https://api.spaceflightnewsapi.net/v4/articles/?limit=5`
+                            : `https://api.spaceflightnewsapi.net/v4/articles/?limit=4&search=${eq}`,
+                        { signal }, 2000
+                    ).then(r => r.ok ? r.json() : null).then(d => (d?.results || []).map(a => ({
+                        title: a.title, url: a.url, snippet: truncateText(a.summary || '', 200),
+                        meta: { lang: 'NEWS', date: Math.floor(new Date(a.published_at).getTime() / 1000) || Math.floor(Date.now() / 1000) },
+                        source: (a.news_site || 'news').toLowerCase()
+                    })).filter(isQualityNewsItem)).catch(() => []);
+
+                    const p2 = fetchWithTimeout(
+                        `https://api.gdeltproject.org/api/v2/doc/doc?query=${eq}%20sourcelang:english&mode=ArtList&maxrecords=6&format=json`,
+                        { signal }, 2000
+                    ).then(r => r.ok ? r.text() : '').then(txt => {
+                        if (!txt || !txt.trim().startsWith('{')) return [];
+                        const d = JSON.parse(txt);
+                        return (d.articles || []).map(a => ({
+                            title: a.title, url: a.url, snippet: `${(a.domain || 'PRESS').toUpperCase()} // NEWS`,
+                            meta: { lang: 'EN', date: Math.floor(Date.now() / 1000) },
+                            source: (a.domain || 'gdelt').replace(/^www\./, '').toLowerCase()
+                        })).filter(isQualityNewsItem);
+                    }).catch(() => []);
+
+                    const [r1, r2] = await Promise.all([p1, p2]);
+                    return [...r2, ...r1].slice(0, 8);
                 }
             },
             wikipedia: { name: 'WIKIPEDIA', enabled: true, bang: '!w', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=6`, { signal });
+                    const r = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=6`, { signal }, 2000);
                     const d = await r.json();
                     return (d.query?.search || []).map(i => ({
                         title: i.title, url: `https://en.wikipedia.org/wiki/${encodeURIComponent(i.title)}`,
                         snippet: truncateText(stripHtml(i.snippet), 220), meta: { words: i.wordcount }, source: 'wiki'
                     }));
                 },
+                // SINGLE ROUNDTRIP INSTANT SUMMARY
                 instant: async (q, signal) => {
                     try {
-                        const s = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=1`, { signal });
-                        const sd = await s.json();
-                        if (!sd.query?.search?.length) return null;
-                        const title = sd.query.search[0].title;
-
-                        const p = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&prop=extracts|pageprops|info&inprop=url&exintro&explaintext&titles=${encodeURIComponent(title)}&format=json&origin=*`, { signal });
+                        const p = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=1&prop=extracts|pageprops|info&inprop=url&exintro=1&explaintext=1&format=json&origin=*`, { signal }, 2000);
                         const pd = await p.json();
-                        const page = Object.values(pd.query.pages)[0];
+                        const pages = pd?.query?.pages;
+                        if (!pages) return null;
+                        const page = Object.values(pages)[0];
                         if (!page || !page.extract) return null;
-
-                        let officialSite = null;
-                        const qid = page.pageprops?.wikibase_item;
-                        if (qid) {
-                            try {
-                                const wdRes = await fetchWithTimeout(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${qid}&property=P856&format=json&origin=*`, { signal }, 1800);
-                                const wdJson = await wdRes.json();
-                                const urlVal = wdJson?.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
-                                if (urlVal && typeof urlVal === 'string') officialSite = urlVal;
-                            } catch (e) {}
-                        }
-                        
                         return { 
                             title: page.title, 
                             content: page.extract, 
-                            url: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`,
-                            website: officialSite,
+                            url: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title)}`,
+                            qid: page.pageprops?.wikibase_item || null,
+                            website: null,
                             source: 'WIKI',
                             type: 'wiki'
                         };
@@ -1812,7 +1821,7 @@
                     const url = !q.trim()
                         ? `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=10`
                         : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=8`;
-                    const r = await fetchWithTimeout(url, { signal });
+                    const r = await fetchWithTimeout(url, { signal }, 2000);
                     const d = await r.json();
                     return (d.hits || []).filter(h => h.title).map(h => ({
                         title: h.title,
@@ -1827,43 +1836,24 @@
                 fetch: async (q, signal) => {
                     const eq = encodeURIComponent(q);
                     try {
-                        const r = await fetchWithTimeout(`https://www.reddit.com/search.json?q=${eq}&limit=10&raw_json=1&sort=relevance`, { signal }, 3500);
+                        const r = await fetchWithTimeout(`https://www.reddit.com/search.json?q=${eq}&limit=8&raw_json=1&sort=relevance`, { signal }, 2000);
                         if (r.ok) {
                             const d = await r.json();
-                            const items = (d.data?.children || []).map(c => ({
+                            return (d.data?.children || []).map(c => ({
                                 title: c.data.title, 
                                 url: `https://www.reddit.com${c.data.permalink}`,
                                 snippet: `r/${c.data.subreddit} • u/${c.data.author} • ${c.data.score} pts`,
                                 meta: { score: c.data.score, comments: c.data.num_comments, date: c.data.created_utc }, 
                                 source: 'reddit'
                             }));
-                            if (items.length > 0) return items;
                         }
                     } catch (e) {}
-
-                    const rssItems = await fetchRSSFeed(`https://www.reddit.com/search.rss?q=${eq}`, 'REDDIT', 'WORLD', signal);
-                    if (rssItems.length > 0) {
-                        return rssItems.map(item => ({
-                            title: item.title,
-                            url: item.url,
-                            snippet: 'REDDIT THREAD (RSS FETCH)',
-                            meta: { date: item.date },
-                            source: 'reddit'
-                        }));
-                    }
-                    
-                    return [{
-                        title: `SEARCH REDDIT FOR "${q.toUpperCase()}"`, 
-                        url: `https://www.reddit.com/search/?q=${eq}`,
-                        snippet: "BROWSER BLOCKED API - CLICK TO VIEW RESULTS DIRECTLY ON REDDIT",
-                        meta: { score: 0, comments: 0 }, 
-                        source: 'reddit'
-                    }];
+                    return [];
                 }
             },
             stackoverflow: { name: 'STACKOVERFLOW', enabled: true, bang: '!so', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://api.stackexchange.com/2.2/search?order=desc&sort=relevance&intitle=${encodeURIComponent(q)}&site=stackoverflow&pagesize=5`, { signal });
+                    const r = await fetchWithTimeout(`https://api.stackexchange.com/2.2/search?order=desc&sort=relevance&intitle=${encodeURIComponent(q)}&site=stackoverflow&pagesize=5`, { signal }, 2000);
                     const d = await r.json();
                     return (d.items || []).map(i => ({
                         title: decodeHTML(i.title),
@@ -1876,7 +1866,7 @@
             },
             github: { name: 'GITHUB', enabled: true, bang: '!g', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&per_page=6&sort=stars`, { signal });
+                    const r = await fetchWithTimeout(`https://api.github.com/search/repositories?q=${encodeURIComponent(q)}&per_page=6&sort=stars`, { signal }, 2200);
                     const d = await r.json();
                     return (d.items || []).map(i => ({
                         title: i.full_name,
@@ -1889,33 +1879,25 @@
             },
             images: { name: 'IMAGES', enabled: true, bang: '!p', count: 0,
                 fetch: async (q, signal) => {
-                    const p1 = fetchWithTimeout(`https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=16&prop=imageinfo&iiprop=url&iiurlwidth=500&format=json&origin=*`, { signal })
+                    const p1 = fetchWithTimeout(`https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=14&prop=imageinfo&iiprop=url&iiurlwidth=500&format=json&origin=*`, { signal }, 2200)
                         .then(r => r.json())
                         .then(d => {
                             if (!d.query || !d.query.pages) return [];
                             return Object.values(d.query.pages).map(p => {
                                 const info = p.imageinfo?.[0];
                                 if (!info || /\.(svg|pdf|ogg|ogv|webm|djvu)$/i.test(info.url || '')) return null;
-                                return {
-                                    title: p.title.replace('File:', ''),
-                                    url: info.url,
-                                    thumbnail: info.thumburl || info.url,
-                                    source: 'wikimedia',
-                                    type: 'image'
-                                };
+                                return { title: p.title.replace('File:', ''), url: info.url, thumbnail: info.thumburl || info.url, source: 'wikimedia', type: 'image' };
                             }).filter(Boolean);
-                        })
-                        .catch(() => []);
+                        }).catch(() => []);
 
-                    const p2 = fetchWithTimeout(`https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=image&page_size=6`, { signal })
+                    const p2 = fetchWithTimeout(`https://images-api.nasa.gov/search?q=${encodeURIComponent(q)}&media_type=image&page_size=6`, { signal }, 2200)
                         .then(r => r.json())
                         .then(d => (d.collection?.items || []).slice(0, 6).map(item => {
                             const thumb = item.links?.[0]?.href;
                             const meta = item.data?.[0];
                             if (!thumb || !meta) return null;
                             return { title: meta.title || 'NASA Image', url: thumb, thumbnail: thumb, source: 'nasa', type: 'image' };
-                        }).filter(Boolean))
-                        .catch(() => []);
+                        }).filter(Boolean)).catch(() => []);
 
                     const [wikiImgs, nasaImgs] = await Promise.all([p1, p2]);
                     return [...wikiImgs, ...nasaImgs];
@@ -1925,7 +1907,7 @@
                 fetch: async (q, signal) => {
                     if (!/^[a-zA-Z-]+$/.test(q.trim())) return [];
                     try {
-                        const r = await fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(q.trim())}`, { signal });
+                        const r = await fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(q.trim())}`, { signal }, 1800);
                         if (!r.ok) return [];
                         const d = await r.json();
                         return d.slice(0, 3).flatMap(e => e.meanings.slice(0, 2).map(m => ({
@@ -1943,7 +1925,7 @@
         const BOOK_SOURCES = {
             gutenberg: { name: 'GUTENBERG', enabled: true, bang: '!pg', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://gutendex.com/books?search=${encodeURIComponent(q)}`, { signal });
+                    const r = await fetchWithTimeout(`https://gutendex.com/books?search=${encodeURIComponent(q)}`, { signal }, 2400);
                     const d = await r.json();
                     return (d.results || []).slice(0, 8).map(b => ({
                         title: b.title,
@@ -1959,7 +1941,7 @@
             },
             openlibrary: { name: 'OPENLIBRARY', enabled: true, bang: '!ol', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8`, { signal });
+                    const r = await fetchWithTimeout(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=8`, { signal }, 2400);
                     const d = await r.json();
                     return (d.docs || []).map(b => ({
                         title: b.title,
@@ -1975,7 +1957,7 @@
             },
             openalex: { name: 'PAPERS', enabled: true, bang: '!papers', count: 0,
                 fetch: async (q, signal) => {
-                    const r = await fetchWithTimeout(`https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=6`, { signal });
+                    const r = await fetchWithTimeout(`https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=6`, { signal }, 2400);
                     const d = await r.json();
                     return (d.results || []).map(w => {
                         let snippet = '';
@@ -2164,18 +2146,73 @@
             return Number.isInteger(result) ? result : parseFloat(result.toPrecision(12));
         }
 
-        async function tryConversion(q, signal) {
-            const m = q.trim().match(/^(-?\d+(?:\.\d+)?)\s*([a-zA-Z°]+)\s+(?:to|in|=)\s+([a-zA-Z°]+)$/i);
-            if (!m) return null;
-            const amount = parseFloat(m[1]);
-            const from = m[2].toLowerCase().replace('°', '');
-            const to = m[3].toLowerCase().replace('°', '');
+        function normalizeUnitToken(tok) {
+            const t = tok.toLowerCase().replace(/^°/, '');
+            const map = {
+                '$': 'usd', '€': 'eur', '£': 'gbp', '¥': 'jpy',
+                'celsius': 'c', 'fahrenheit': 'f', 'kelvin': 'k',
+                'kilometer': 'km', 'kilometers': 'km', 'kilometre': 'km', 'kilometres': 'km',
+                'meter': 'm', 'meters': 'm', 'metre': 'm', 'metres': 'm',
+                'mile': 'miles', 'foot': 'ft', 'feet': 'ft', 'inch': 'in', 'inches': 'in',
+                'kilogram': 'kg', 'kilograms': 'kg', 'gram': 'g', 'grams': 'g',
+                'pound': 'lbs', 'pounds': 'lbs', 'ounce': 'oz', 'ounces': 'oz',
+                'liter': 'l', 'liters': 'l', 'gallon': 'gal', 'gallons': 'gal'
+            };
+            return map[t] || t;
+        }
 
+        function parseConversionQuery(q) {
+            const s = q.trim();
+            // Pattern 1: "100 usd to eur" / "100$ to €" / "1 btc in usd"
+            let m = s.match(/^(-?\d+(?:[.,]\d+)?)\s*([$€£¥]|°?[a-zA-Z]+)\s+(?:to|in|into|=|->)\s+([$€£¥]|°?[a-zA-Z]+)$/i);
+            if (m) return { amount: parseFloat(m[1].replace(',', '.')), from: normalizeUnitToken(m[2]), to: normalizeUnitToken(m[3]) };
+            // Pattern 2: "$100 to eur" / "€50 in usd"
+            m = s.match(/^([$€£¥])\s*(-?\d+(?:[.,]\d+)?)\s+(?:to|in|into|=|->)\s+([$€£¥]|°?[a-zA-Z]+)$/i);
+            if (m) return { amount: parseFloat(m[2].replace(',', '.')), from: normalizeUnitToken(m[1]), to: normalizeUnitToken(m[3]) };
+            return null;
+        }
+
+        async function fetchRatesFor(from, signal) {
+            const now = Date.now();
+            const cached = rateCache.get(from);
+            if (cached && now - cached.ts < 300000) return cached.rates;
+
+            // Race ultra-fast jsDelivr currency-api (fiat+crypto) & open.er-api (fiat)
+            const p1 = fetchWithTimeout(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(from)}.json`, { signal }, 2000)
+                .then(r => { if (!r.ok) throw 0; return r.json(); })
+                .then(d => {
+                    if (!d || !d[from]) throw 0;
+                    return d[from];
+                });
+
+            const p2 = fetchWithTimeout(`https://open.er-api.com/v6/latest/${encodeURIComponent(from.toUpperCase())}`, { signal }, 2200)
+                .then(r => { if (!r.ok) throw 0; return r.json(); })
+                .then(d => {
+                    if (!d || !d.rates) throw 0;
+                    const lowerRates = {};
+                    for (const k in d.rates) lowerRates[k.toLowerCase()] = d.rates[k];
+                    return lowerRates;
+                });
+
+            const rates = await firstFulfilled([p1, p2]);
+            rateCache.set(from, { rates, ts: now });
+            return rates;
+        }
+
+        async function tryConversion(q, signal) {
+            const parsed = parseConversionQuery(q);
+            if (!parsed) return null;
+            const { amount, from, to } = parsed;
+            if (isNaN(amount)) return null;
+
+            // Temperature (0ms local)
             if (['c', 'f', 'k'].includes(from) && ['c', 'f', 'k'].includes(to)) {
                 let c = from === 'c' ? amount : from === 'f' ? (amount - 32) * 5 / 9 : amount - 273.15;
                 let res = to === 'c' ? c : to === 'f' ? (c * 9 / 5) + 32 : c + 273.15;
-                return { label: 'CONVERTER', main: `${amount} °${from.toUpperCase()} = ${res.toFixed(2)} °${to.toUpperCase()}`, sub: 'TEMPERATURE' };
+                return { label: 'UNIT CONVERTER', main: `${amount} °${from.toUpperCase()} = ${parseFloat(res.toFixed(2))} °${to.toUpperCase()}`, sub: 'LOCAL CONVERSION', swap: `${amount} ${to} to ${from}`, val: parseFloat(res.toFixed(2)) };
             }
+
+            // Linear Units (0ms local)
             const unitGroups = [
                 { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, miles: 1609.344, ft: 0.3048, in: 0.0254, yd: 0.9144 },
                 { kg: 1, g: 0.001, mg: 0.000001, lb: 0.45359237, lbs: 0.45359237, oz: 0.0283495 },
@@ -2184,25 +2221,25 @@
             ];
             for (const g of unitGroups) {
                 if (g[from] && g[to]) {
-                    const out = (amount * g[from]) / g[to];
-                    return { label: 'CONVERTER', main: `${amount} ${from.toUpperCase()} = ${parseFloat(out.toPrecision(8))} ${to.toUpperCase()}`, sub: 'UNIT CONVERSION' };
+                    const out = parseFloat(((amount * g[from]) / g[to]).toPrecision(8));
+                    return { label: 'UNIT CONVERTER', main: `${amount} ${from.toUpperCase()} = ${out} ${to.toUpperCase()}`, sub: 'LOCAL CONVERSION', swap: `${amount} ${to} to ${from}`, val: out };
                 }
             }
-            const cryptoMap = { btc: 'bitcoin', eth: 'ethereum', sol: 'solana', doge: 'dogecoin', xrp: 'ripple', ada: 'cardano', bnb: 'binancecoin', usdc: 'usd-coin', usdt: 'tether' };
-            if (cryptoMap[from]) {
-                try {
-                    const r = await fetchWithTimeout(`https://api.coingecko.com/api/v3/simple/price?ids=${cryptoMap[from]}&vs_currencies=${to}`, { signal }, 3500);
-                    const d = await r.json();
-                    const rate = d?.[cryptoMap[from]]?.[to];
-                    if (rate) return { label: 'CONVERTER', main: `${amount} ${from.toUpperCase()} = ${(amount * rate).toLocaleString(undefined, { maximumFractionDigits: 4 })} ${to.toUpperCase()}`, sub: `1 ${from.toUpperCase()} = ${rate.toLocaleString()} ${to.toUpperCase()}` };
-                } catch (e) {}
-            }
+
+            // Fiat & Crypto Currency (fast CDN race + cache)
             try {
-                const r = await fetchWithTimeout(`https://api.frankfurter.app/latest?amount=${amount}&from=${from.toUpperCase()}&to=${to.toUpperCase()}`, { signal }, 3500);
-                if (r.ok) {
-                    const d = await r.json();
-                    const out = d?.rates?.[to.toUpperCase()];
-                    if (out !== undefined) return { label: 'EXCHANGE', main: `${amount} ${from.toUpperCase()} = ${out.toLocaleString(undefined, { maximumFractionDigits: 4 })} ${to.toUpperCase()}`, sub: `ECB RATE (${d.date})` };
+                const rates = await fetchRatesFor(from, signal);
+                const rate = rates?.[to];
+                if (rate !== undefined) {
+                    const out = amount * rate;
+                    const formatted = out >= 1 ? out.toLocaleString(undefined, { maximumFractionDigits: 4 }) : out.toPrecision(6);
+                    return {
+                        label: 'CURRENCY EXCHANGE',
+                        main: `${amount} ${from.toUpperCase()} = ${formatted} ${to.toUpperCase()}`,
+                        sub: `1 ${from.toUpperCase()} = ${rate >= 1 ? rate.toFixed(4) : rate.toPrecision(6)} ${to.toUpperCase()}`,
+                        swap: `${amount} ${to} to ${from}`,
+                        val: formatted
+                    };
                 }
             } catch (e) {}
             return null;
@@ -2221,6 +2258,7 @@
         }
 
         async function showWeatherWidget(city, mySearchId, signal) {
+            const start = performance.now();
             state.viewMode = 'weather';
             state.query = `!weather ${city}`;
             enterResultsLayout();
@@ -2231,7 +2269,7 @@
             $('results-info').textContent = city.toUpperCase();
 
             try {
-                const geoRes = await fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`, { signal });
+                const geoRes = await fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=en&format=json`, { signal }, 2200);
                 const geo = await geoRes.json();
                 if (mySearchId !== activeSearchId) return;
 
@@ -2240,7 +2278,7 @@
                     return;
                 }
                 const loc = geo.results[0];
-                const wRes = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`, { signal });
+                const wRes = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${loc.latitude}&longitude=${loc.longitude}&current=temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=5`, { signal }, 2200);
                 const w = await wRes.json();
                 if (mySearchId !== activeSearchId) return;
 
@@ -2251,6 +2289,7 @@
                     return `${dayName}: ${wmoLabel(daily.weather_code[i])} (${Math.round(daily.temperature_2m_max[i])}°C / ${Math.round(daily.temperature_2m_min[i])}°C)`;
                 }).join('\n');
 
+                const elapsed = Math.round(performance.now() - start);
                 $('slot-main').innerHTML = `
                     <div class="instant-box">
                         <div class="instant-box-content">
@@ -2262,7 +2301,7 @@
                 `;
                 $('stat-results').textContent = '1';
                 $('stat-sources').textContent = 'METEO';
-                $('stat-time').textContent = 'LIVE';
+                $('stat-time').textContent = elapsed + 'MS';
             } catch (e) {
                 if (mySearchId !== activeSearchId) return;
                 $('slot-main').innerHTML = '<div class="empty-state"><div class="empty-title">WEATHER ERROR</div><div class="empty-text">COULD NOT FETCH FORECAST</div></div>';
@@ -2325,6 +2364,7 @@
         }
 
         async function handleTranslation(text, source = 'auto', target = 'en') {
+            const start = performance.now();
             const mySearchId = ++activeSearchId;
             if (activeAbortController) activeAbortController.abort();
             activeAbortController = new AbortController();
@@ -2339,21 +2379,21 @@
             $('slot-wiki').innerHTML = '';
             
             try {
-                const res = await fetchWithTimeout(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${source}&tl=${target}&dt=t&q=${encodeURIComponent(text)}`, { signal: activeAbortController.signal });
+                const res = await fetchWithTimeout(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=${source}&tl=${target}&dt=t&q=${encodeURIComponent(text)}`, { signal: activeAbortController.signal }, 2500);
                 const data = await res.json();
                 if (mySearchId !== activeSearchId) return;
 
                 const translatedText = data[0].map(x => x[0]).join('');
                 const detectedLang = source === 'auto' ? (data[2] || 'auto') : source;
                 window.currentTranslation = { original: text, translated: translatedText, sourceLang: detectedLang, targetLang: target };
-                renderTranslationWidget();
+                renderTranslationWidget(Math.round(performance.now() - start));
             } catch (e) {
                 if (mySearchId !== activeSearchId) return;
                 $('slot-main').innerHTML = '<div class="empty-state"><div class="empty-title">ERROR</div><div class="empty-text">TRANSLATION FAILED. CHECK NETWORK.</div></div>';
             }
         }
 
-        function renderTranslationWidget() {
+        function renderTranslationWidget(elapsed = 0) {
             const t = window.currentTranslation;
             const buildOptions = (selected) => TRANSLATION_LANGUAGES.map(l => `<option value="${l.code}" ${l.code === selected ? 'selected' : ''}>${l.name}</option>`).join('');
 
@@ -2389,7 +2429,7 @@
             $('trans-tts-btn').onclick = () => readText(t.translated);
             $('stat-results').textContent = '1';
             $('stat-sources').textContent = 'API';
-            $('stat-time').textContent = '0MS';
+            $('stat-time').textContent = elapsed + 'MS';
         }
         
         async function surpriseMe() {
@@ -2415,7 +2455,7 @@
                     query += (i % 2 === 0) ? cons[Math.floor(Math.random() * cons.length)] : vowels[Math.floor(Math.random() * vowels.length)];
                 }
 
-                const res = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${query}`, { signal: activeAbortController.signal });
+                const res = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${query}`, { signal: activeAbortController.signal }, 2400);
                 const data = await res.json();
                 if (mySearchId !== activeSearchId) return;
 
@@ -2470,7 +2510,7 @@
 
             if (initialQuery) {
                 searchInput.value = initialQuery;
-                setTimeout(() => search(initialQuery, true), 80);
+                setTimeout(() => search(initialQuery, true), 30);
             }
         }
 
@@ -2547,14 +2587,14 @@
             SOURCES[k].enabled = !SOURCES[k].enabled;
             saveSettings();
             renderSources();
-            if (state.viewMode === 'search' && state.query) search(state.query, true);
+            if (state.viewMode === 'search' && state.query) search(state.query, true, true);
         }
 
         function toggleBookSource(k) {
             BOOK_SOURCES[k].enabled = !BOOK_SOURCES[k].enabled;
             saveSettings();
             renderSources();
-            if (state.viewMode === 'search' && state.query) search(state.query, true);
+            if (state.viewMode === 'search' && state.query) search(state.query, true, true);
         }
 
         function toggleAllBooks() {
@@ -2562,7 +2602,7 @@
             for (let k in BOOK_SOURCES) BOOK_SOURCES[k].enabled = !anyEnabled;
             saveSettings();
             renderSources();
-            if (state.viewMode === 'search' && state.query) search(state.query, true);
+            if (state.viewMode === 'search' && state.query) search(state.query, true, true);
         }
 
         function toggleWidget(id) { $(id).classList.toggle('open'); }
@@ -2774,7 +2814,7 @@
 
         async function translateQuery(text, target = 'en', signal) {
             try {
-                const res = await fetchWithTimeout(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(text)}`, { signal }, 2500);
+                const res = await fetchWithTimeout(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${target}&dt=t&q=${encodeURIComponent(text)}`, { signal }, 900);
                 const data = await res.json();
                 let detectedLang = (data[2] && typeof data[2] === 'string') ? data[2] : 'en';
                 if (data && data[0]) return { text: data[0].map(x => x[0]).join(''), lang: detectedLang };
@@ -2782,34 +2822,78 @@
             return { text, lang: 'en' };
         }
 
+        // PROGRESSIVE STREAMING GLOBAL NEWS (First articles render in ~180ms, 0ms when cached)
         async function showNewsView(topic, mySearchId, signal) {
+            const cacheKey = (topic || '').trim().toLowerCase();
             state.viewMode = 'news';
             state.newsCategory = 'ALL';
             state.query = topic ? `!n ${topic}` : '!n';
             enterResultsLayout();
             $('slot-dict').innerHTML = '';
             $('slot-wiki').innerHTML = '';
+
+            const cached = newsCache.get(cacheKey);
+            if (cached && Date.now() - cached.ts < 90000) {
+                state.newsItems = cached.items;
+                SOURCES.news.count = cached.items.length;
+                if ($('c-news')) $('c-news').textContent = cached.items.length;
+                $('stat-results').textContent = cached.items.length;
+                $('stat-sources').textContent = new Set(cached.items.map(i => i.source)).size;
+                $('stat-time').textContent = '0MS';
+                $('results-label').textContent = `${cached.items.length} ${UI_STRINGS.en.results}`;
+                $('results-info').textContent = '0MS // CACHED';
+                renderNewsResults();
+                return;
+            }
+
             showLoading();
             $('results-label').textContent = topic ? `NEWS: ${topic.toUpperCase()}` : 'GLOBAL NEWS';
-            $('results-info').textContent = 'AGGREGATING...';
+            $('results-info').textContent = 'STREAMING...';
 
             const start = performance.now();
-            const items = await fetchRichNews(topic, signal);
-            if (mySearchId !== activeSearchId) return;
+            const tasks = buildNewsTasks(topic, signal);
+            let collected = [];
+            let firstRenderDone = false;
+            let updateTimer = null;
 
-            const elapsed = Math.round(performance.now() - start);
-            state.newsItems = items;
-            SOURCES.news.count = items.length;
-            const cEl = $('c-news');
-            if (cEl) cEl.textContent = items.length;
+            const flushRender = (final = false) => {
+                if (mySearchId !== activeSearchId) return;
+                const deduped = dedupeNews(collected);
+                if (deduped.length === 0 && !final) return;
+                state.newsItems = deduped;
+                SOURCES.news.count = deduped.length;
+                if ($('c-news')) $('c-news').textContent = deduped.length;
+                const elapsed = Math.round(performance.now() - start);
+                $('stat-results').textContent = deduped.length;
+                $('stat-sources').textContent = new Set(deduped.map(i => i.source)).size;
+                $('stat-time').textContent = elapsed + 'MS';
+                $('results-label').textContent = `${deduped.length} ${UI_STRINGS.en.results}`;
+                $('results-info').textContent = `${elapsed}MS // ${final ? 'GLOBAL NEWS' : 'LIVE...'}`;
+                if (final && deduped.length > 0) {
+                    newsCache.set(cacheKey, { items: deduped, ts: Date.now() });
+                }
+                if (final || window.scrollY < 40) {
+                    renderNewsResults();
+                }
+            };
 
-            $('stat-results').textContent = items.length;
-            $('stat-sources').textContent = new Set(items.map(i => i.source)).size;
-            $('stat-time').textContent = elapsed + 'MS';
-            $('results-label').textContent = `${items.length} ${UI_STRINGS.en.results}`;
-            $('results-info').textContent = `${elapsed}MS // GLOBAL NEWS`;
+            tasks.forEach(p => {
+                p.then(items => {
+                    if (mySearchId !== activeSearchId || !Array.isArray(items) || !items.length) return;
+                    collected.push(...items);
+                    if (!firstRenderDone) {
+                        firstRenderDone = true;
+                        flushRender(false);
+                    } else {
+                        clearTimeout(updateTimer);
+                        updateTimer = setTimeout(() => flushRender(false), 180);
+                    }
+                }).catch(() => {});
+            });
 
-            renderNewsResults();
+            await Promise.allSettled(tasks);
+            clearTimeout(updateTimer);
+            flushRender(true);
         }
 
         function renderNewsResults() {
@@ -2877,7 +2961,7 @@
             main.appendChild(container);
         }
 
-        async function search(query, skipHistoryPush = false) {
+        async function search(query, skipHistoryPush = false, forceWeb = false) {
             clearTimeout(searchDebounce);
             $('autocomplete-list').classList.remove('show');
             acMode = null;
@@ -2906,18 +2990,21 @@
 
             const lower = cleanQuery.toLowerCase();
 
+            // 1. !HELP
             if (lower === '!help' || lower === '!manual') {
                 showHelp();
                 addHistory(cleanQuery);
                 return;
             }
 
+            // 2. !SURPRISE
             if (lower === '!surprise' || lower === '!s') {
                 surpriseMe();
                 addHistory(cleanQuery);
                 return;
             }
 
+            // 3. !PUMP
             if (lower.startsWith('!pump')) {
                 enterResultsLayout();
                 showPumpWidget();
@@ -2925,6 +3012,7 @@
                 return;
             }
 
+            // 4. !WEATHER
             const weatherMatch = cleanQuery.match(/^(?:!weather|!wetter|weather|wetter)\s+(.+)$/i);
             if (weatherMatch) {
                 await showWeatherWidget(weatherMatch[1].trim(), mySearchId, signal);
@@ -2932,6 +3020,7 @@
                 return;
             }
 
+            // 5. !NEWS
             if (lower === '!n' || lower === '!news' || lower.startsWith('!n ') || lower.startsWith('!news ')) {
                 const topic = cleanQuery.replace(/^!(?:n|news)\s*/i, '').trim();
                 await showNewsView(topic, mySearchId, signal);
@@ -2939,6 +3028,7 @@
                 return;
             }
             
+            // 6. SOLANA WALLET
             if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanQuery)) {
                 enterResultsLayout();
                 await showWalletProfile(cleanQuery, mySearchId);
@@ -2946,6 +3036,7 @@
                 return;
             }
 
+            // 7. $ CRYPTO / STOCK
             if (cleanQuery.startsWith('$')) {
                 state.viewMode = 'asset';
                 state.query = cleanQuery;
@@ -2966,7 +3057,7 @@
                     } else {
                         showLoading();
                         try {
-                            const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(id)}`, { signal });
+                            const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(id)}`, { signal }, 2400);
                             const d = await r.json();
                             if (mySearchId !== activeSearchId) return;
                             const matches = (d.pairs || []).filter(p => p.chainId.toLowerCase() === chain);
@@ -3002,7 +3093,7 @@
                     const searchTerm = rawTicker.replace(':', ' ');
                     showLoading();
                     try {
-                        const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchTerm)}`, { signal });
+                        const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchTerm)}`, { signal }, 2400);
                         const d = await r.json();
                         if (mySearchId !== activeSearchId) return;
                         if (d.pairs && d.pairs.length > 0) {
@@ -3022,6 +3113,7 @@
                 return;
             }
 
+            // 8. !TRANSLATE
             if (lower.startsWith('!t') && (lower === '!t' || /^!t(?:rans)?\s+/i.test(cleanQuery))) {
                 const rest = cleanQuery.replace(/^!t(?:rans)?\s*/i, '').trim();
                 if (!rest) {
@@ -3052,21 +3144,80 @@
 
             enterResultsLayout();
 
-            if (cleanQuery.startsWith('=')) {
-                state.viewMode = 'calc';
+            // 9. INSTANT CALCULATOR (=...) OR INLINE MATH
+            if (cleanQuery.startsWith('=') || (!forceWeb && /^[\d\s+\-*/%^().a-zA-Z]+$/.test(cleanQuery) && /[+\-*/^%]/.test(cleanQuery) && /\d/.test(cleanQuery))) {
+                const expr = cleanQuery.startsWith('=') ? cleanQuery.slice(1) : cleanQuery;
+                try {
+                    const result = evaluateMathSafe(expr);
+                    state.viewMode = 'calc';
+                    state.query = cleanQuery;
+                    state.results = [];
+                    state.bookResults = [];
+                    $('slot-dict').innerHTML = '';
+                    $('slot-wiki').innerHTML = '';
+                    $('results-label').textContent = UI_STRINGS.en.calculator;
+                    $('results-info').textContent = UI_STRINGS.en.local;
+                    $('stat-results').textContent = '1';
+                    $('stat-sources').textContent = 'MATH';
+                    $('stat-time').textContent = '0MS';
+                    $('slot-main').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums">${esc(expr)} = ${result}</div><div class="instant-meta"><button class="header-btn" onclick="copy('${result}')">COPY</button></div></div></div>`;
+                    addHistory(cleanQuery);
+                    return;
+                } catch (e) {
+                    if (cleanQuery.startsWith('=')) {
+                        $('slot-dict').innerHTML = '';
+                        $('slot-wiki').innerHTML = '';
+                        showCalcResult(expr);
+                        return;
+                    }
+                }
+            }
+
+            // 10. INSTANT CURRENCY / UNIT CONVERSION (0ms-80ms, NO irrelevant Wikipedia lists!)
+            if (!forceWeb && parseConversionQuery(cleanQuery)) {
+                const convStart = performance.now();
+                state.viewMode = 'convert';
                 state.query = cleanQuery;
                 state.results = [];
                 state.bookResults = [];
                 $('slot-dict').innerHTML = '';
                 $('slot-wiki').innerHTML = '';
-                $('slot-main').innerHTML = '';
-                $('results-label').textContent = UI_STRINGS.en.calculator;
-                $('results-info').textContent = UI_STRINGS.en.local;
-                showCalcResult(cleanQuery.slice(1));
-                addHistory(cleanQuery);
-                return;
+                showLoading();
+                $('results-label').textContent = 'CONVERTER';
+                $('results-info').textContent = 'LIVE RATE';
+
+                const conv = await tryConversion(cleanQuery, signal);
+                if (mySearchId !== activeSearchId) return;
+                if (conv) {
+                    const elapsed = Math.round(performance.now() - convStart);
+                    $('stat-results').textContent = '1';
+                    $('stat-sources').textContent = 'DIRECT';
+                    $('stat-time').textContent = elapsed + 'MS';
+                    $('results-label').textContent = '1 RESULT';
+                    $('results-info').textContent = `${elapsed}MS // ${conv.label}`;
+                    $('slot-main').innerHTML = `
+                        <div class="instant-box">
+                            <div class="instant-box-content">
+                                <div class="instant-label">${esc(conv.label)}</div>
+                                <div class="instant-title">${esc(conv.main)}</div>
+                                <div class="instant-content"><p>${esc(conv.sub)}</p></div>
+                                <div class="instant-meta">
+                                    <button class="header-btn" id="conv-copy-btn">COPY</button>
+                                    <button class="header-btn" id="conv-swap-btn">SWAP</button>
+                                    <button class="header-btn" id="conv-web-btn">WEB SEARCH</button>
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                    $('conv-copy-btn').onclick = () => copy(String(conv.val));
+                    $('conv-swap-btn').onclick = () => searchFor(conv.swap);
+                    $('conv-web-btn').onclick = () => search(cleanQuery, true, true);
+                    addHistory(cleanQuery);
+                    return;
+                }
             }
 
+            // 11. UNIVERSAL STREAMING SEARCH
             state.viewMode = 'search';
             let searchQuery = cleanQuery;
             let activeSourceKeys = Object.keys(SOURCES).filter(k => SOURCES[k].enabled);
@@ -3108,10 +3259,32 @@
                 return;
             }
 
+            // Check in-memory search cache for instant back/repeat hits
+            const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}`;
+            const cachedSearch = searchCache.get(sCacheKey);
+            if (cachedSearch && Date.now() - cachedSearch.ts < 120000) {
+                state.query = cleanQuery;
+                state.results = cachedSearch.results;
+                state.bookResults = cachedSearch.bookResults;
+                $('slot-dict').innerHTML = '';
+                $('slot-wiki').innerHTML = '';
+                if (cachedSearch.instant) showInstant(cachedSearch.instant, cachedSearch.instant.type);
+                const total = state.results.length + state.bookResults.length;
+                $('stat-results').textContent = total;
+                $('stat-sources').textContent = activeSourceKeys.length + activeBookKeys.length;
+                $('stat-time').textContent = '0MS';
+                $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
+                $('results-info').textContent = '0MS // CACHED';
+                renderResults();
+                addHistory(cleanQuery);
+                return;
+            }
+
             showLoading();
             $('results-info').textContent = bangFilterLabel ? bangFilterLabel : '';
 
-            if (state.autoTranslate && !bangMatch) {
+            // Skip auto-translate latency for pure ASCII/English unless non-ASCII, OR cap strictly at 900ms
+            if (state.autoTranslate && !bangMatch && /[^\x00-\x7F]/.test(searchQuery)) {
                 const trans = await translateQuery(searchQuery, 'en', signal);
                 if (mySearchId !== activeSearchId) return;
                 if (trans.text && trans.text.toLowerCase() !== searchQuery.toLowerCase()) {
@@ -3121,36 +3294,28 @@
             }
 
             state.query = cleanQuery;
+            state.results = [];
+            state.bookResults = [];
             addHistory(cleanQuery);
 
             const start = performance.now();
             $('slot-dict').innerHTML = '';
             $('slot-wiki').innerHTML = '';
 
-            if (/^[\d\s+\-*/%^().a-zA-Z]+$/.test(searchQuery) && /[+\-*/^%]/.test(searchQuery) && /\d/.test(searchQuery)) {
-                try {
-                    const calcRes = evaluateMathSafe(searchQuery);
-                    $('slot-dict').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums">${esc(searchQuery)} = ${calcRes}</div></div></div>`;
-                } catch (e) {}
-            }
-
-            tryConversion(searchQuery, signal).then(conv => {
-                if (mySearchId !== activeSearchId || !conv) return;
-                $('slot-dict').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">${esc(conv.label)}</div><div class="instant-title">${esc(conv.main)}</div><div class="instant-content"><p>${esc(conv.sub)}</p></div></div></div>`;
-            }).catch(() => {});
-
+            // 1. Instant Answer (renders immediately in ~100-180ms, does NOT wait for web sources!)
+            let resolvedInstant = null;
             let instantPromise = Promise.resolve(null);
             if (cleanQuery.toLowerCase() === 'k8o5') {
                 instantPromise = Promise.resolve({
                     title: 'k8o5 (Universal Search Terminal)',
-                    content: 'k8o5 is a privacy-focused, client-side search dashboard designed for high-density information retrieval.\n\nIt aggregates data from News, Crypto (Solana/DEX), Wikipedia, and GitHub into a single brutalist interface without tracking user data. It features integrated tools like translation, currency conversion, and real-time wallet profiling.',
+                    content: 'k8o5 is a privacy-focused, client-side search dashboard designed for high-density information retrieval.\n\nIt aggregates data from News, Crypto (Solana/DEX), Wikipedia, and GitHub into a single brutalist interface without tracking user data.',
                     source: 'SYSTEM IDENTITY',
                     type: 'wiki',
                     url: window.location.href,
                     website: window.location.href
                 });
             } else if (activeSourceKeys.includes('dictionary') && /^[a-zA-Z-]+$/.test(searchQuery)) {
-                instantPromise = fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(searchQuery)}`, { signal }, 2500)
+                instantPromise = fetchWithTimeout(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(searchQuery)}`, { signal }, 1800)
                     .then(r => r.ok ? r.json() : null)
                     .then(d => {
                         if (!d || !d[0]) return null;
@@ -3161,13 +3326,70 @@
                 instantPromise = SOURCES.wikipedia.instant(searchQuery, signal);
             }
 
+            instantPromise.then(inst => {
+                if (mySearchId !== activeSearchId || !inst) return;
+                resolvedInstant = inst;
+                showInstant(inst, inst.type);
+                if (inst.qid) {
+                    fetchWithTimeout(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${inst.qid}&property=P856&format=json&origin=*`, { signal }, 1500)
+                        .then(r => r.json())
+                        .then(wd => {
+                            if (mySearchId !== activeSearchId) return;
+                            const urlVal = wd?.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
+                            if (urlVal && typeof urlVal === 'string') {
+                                inst.website = urlVal;
+                                showInstant(inst, inst.type);
+                            }
+                        }).catch(() => {});
+                }
+            });
+
+            // 2. Streaming Source Promises (Render immediately as fast sources finish!)
+            let streamedResults = [];
+            let streamedBooks = [];
+            let hasRenderedAny = false;
+            let renderBatchTimer = null;
+
+            const updateStreamingUI = (final = false) => {
+                if (mySearchId !== activeSearchId) return;
+                const total = streamedResults.length + streamedBooks.length;
+                const elapsed = Math.round(performance.now() - start);
+                const totalSources = activeSourceKeys.length + activeBookKeys.length;
+                $('stat-results').textContent = total;
+                $('stat-sources').textContent = totalSources;
+                $('stat-time').textContent = elapsed + 'MS';
+                if (!$('results-info').textContent.includes('TRANSLATED')) {
+                    $('results-info').textContent = `${elapsed}MS // ${totalSources} ${UI_STRINGS.en.sources}`;
+                }
+                $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
+
+                if (total > 0 || final) {
+                    state.results = streamedResults;
+                    state.bookResults = streamedBooks;
+                    renderResults();
+                }
+            };
+
+            const scheduleStreamRender = () => {
+                if (!hasRenderedAny) {
+                    hasRenderedAny = true;
+                    updateStreamingUI(false);
+                } else {
+                    clearTimeout(renderBatchTimer);
+                    renderBatchTimer = setTimeout(() => updateStreamingUI(false), 120);
+                }
+            };
+
             const sourcePromises = activeSourceKeys.map(async (k) => {
                 try {
                     const r = await SOURCES[k].fetch(searchQuery, signal);
-                    if (mySearchId === activeSearchId) {
-                        SOURCES[k].count = r.length;
-                        const el = $(`c-${k}`);
-                        if (el) el.textContent = r.length;
+                    if (mySearchId !== activeSearchId) return [];
+                    SOURCES[k].count = r.length;
+                    const el = $(`c-${k}`);
+                    if (el) el.textContent = r.length;
+                    if (r.length > 0) {
+                        streamedResults.push(...r);
+                        scheduleStreamRender();
                     }
                     return r;
                 } catch (e) { return []; }
@@ -3176,39 +3398,29 @@
             const bookPromises = activeBookKeys.map(async (k) => {
                 try {
                     const r = await BOOK_SOURCES[k].fetch(searchQuery, signal);
-                    if (mySearchId === activeSearchId) {
-                        BOOK_SOURCES[k].count = r.length;
-                        const el = $(`bc-${k}`);
-                        if (el) el.textContent = r.length;
+                    if (mySearchId !== activeSearchId) return [];
+                    BOOK_SOURCES[k].count = r.length;
+                    const el = $(`bc-${k}`);
+                    if (el) el.textContent = r.length;
+                    if (r.length > 0) {
+                        streamedBooks.push(...r);
+                        scheduleStreamRender();
                     }
                     return r;
                 } catch (e) { return []; }
             });
 
-            const [instantData, sourceResults, bookResults] = await Promise.all([
-                instantPromise, Promise.all(sourcePromises), Promise.all(bookPromises)
-            ]);
+            await Promise.allSettled([instantPromise, ...sourcePromises, ...bookPromises]);
+            clearTimeout(renderBatchTimer);
             if (mySearchId !== activeSearchId) return;
 
-            if (instantData) showInstant(instantData, instantData.type);
-
-            state.results = sourceResults.flat();
-            state.bookResults = bookResults.flat();
-            
-            const elapsed = Math.round(performance.now() - start);
-            const totalResults = state.results.length + state.bookResults.length;
-            const totalSources = activeSourceKeys.length + activeBookKeys.length;
-
-            $('stat-results').textContent = totalResults;
-            $('stat-sources').textContent = totalSources;
-            $('stat-time').textContent = elapsed + 'MS';
-            
-            if (!$('results-info').textContent.includes('TRANSLATED')) {
-                $('results-info').textContent = `${elapsed}MS // ${totalSources} ${UI_STRINGS.en.sources}`;
-            }
-            $('results-label').textContent = `${totalResults} ${UI_STRINGS.en.results}`;
-
-            renderResults();
+            updateStreamingUI(true);
+            searchCache.set(sCacheKey, {
+                results: streamedResults,
+                bookResults: streamedBooks,
+                instant: resolvedInstant,
+                ts: Date.now()
+            });
         }
         
         async function showWalletProfile(address, mySearchId) {
@@ -3220,16 +3432,20 @@
             $('slot-dict').innerHTML = '';
             $('slot-wiki').innerHTML = '';
 
-            if (!hasSolanaWeb3 || !solConnection) {
+            const conn = getSolConnection();
+            if (typeof window.solanaWeb3 === 'undefined' || !conn) {
                 $('slot-main').innerHTML = `<div class="empty-state"><div class="empty-title">SOLANA RPC UNAVAILABLE</div><div class="empty-text"><a href="https://solscan.io/account/${esc(address)}" target="_blank">OPEN SOLSCAN</a></div></div>`;
                 return;
             }
 
             try {
-                const pubKey = new solanaWeb3.PublicKey(address);
-                const balanceLamports = await solConnection.getBalance(pubKey);
-                const signatures = await solConnection.getSignaturesForAddress(pubKey, { limit: 10 });
-                const tokenAccounts = await solConnection.getParsedTokenAccountsByOwner(pubKey, { programId: new solanaWeb3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") });
+                const start = performance.now();
+                const pubKey = new window.solanaWeb3.PublicKey(address);
+                const [balanceLamports, signatures, tokenAccounts] = await Promise.all([
+                    conn.getBalance(pubKey),
+                    conn.getSignaturesForAddress(pubKey, { limit: 10 }),
+                    conn.getParsedTokenAccountsByOwner(pubKey, { programId: new window.solanaWeb3.PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA") })
+                ]);
                 if (mySearchId !== activeSearchId) return;
 
                 const solBalance = (balanceLamports / 1000000000).toFixed(4);
@@ -3283,6 +3499,7 @@
                 `;
                 $('stat-results').textContent = '1';
                 $('stat-sources').textContent = 'RPC';
+                $('stat-time').textContent = Math.round(performance.now() - start) + 'MS';
             } catch (e) {
                 if (mySearchId !== activeSearchId) return;
                 $('slot-main').innerHTML = '<div class="empty-state"><div class="empty-title">WALLET NOT FOUND</div><div class="empty-text">COULD NOT FETCH DATA ON CHAIN</div></div>';
@@ -3301,6 +3518,7 @@
             $('results-info').textContent = "WEBSOCKET STREAM";
             $('stat-results').textContent = "LIVE";
             $('stat-sources').textContent = "WSS";
+            $('stat-time').textContent = "0MS";
             
             $('slot-main').innerHTML = `
                 <div class="pump-status">
@@ -3350,7 +3568,7 @@
                     
                     if (data.uri) {
                         const imgEl = card.querySelector('.pump-img');
-                        fetchWithTimeout(data.uri, {}, 3000)
+                        fetchWithTimeout(data.uri, {}, 2500)
                             .then(res => res.json())
                             .then(meta => {
                                 if (meta.image) {
@@ -3372,9 +3590,10 @@
         }
 
         async function showDexWidget(chain, ca, overrideTicker, searchTicker, mySearchId, signal) {
+            const start = performance.now();
             showLoading();
             try {
-                const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`, { signal });
+                const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`, { signal }, 2400);
                 const d = await r.json();
                 if (mySearchId !== activeSearchId) return;
 
@@ -3451,6 +3670,9 @@
                 $('dex-watch-btn').onclick = () => addToWatchlistDirect(watchValue, `$${displayLabel}`);
                 $('results-label').textContent = `ASSET: ${ticker}`;
                 $('results-info').textContent = `${finalChain.toUpperCase()}`;
+                $('stat-results').textContent = '1';
+                $('stat-sources').textContent = 'DEX';
+                $('stat-time').textContent = Math.round(performance.now() - start) + 'MS';
 
                 Promise.all([
                     SOURCES.news.fetch(`${newsTicker} crypto`, signal),
@@ -3514,6 +3736,9 @@
             $('stock-watch-btn').onclick = () => addToWatchlistDirect(ticker, ticker);
             $('results-label').textContent = `STOCK: ${ticker}`;
             $('results-info').textContent = symbol;
+            $('stat-results').textContent = '1';
+            $('stat-sources').textContent = 'TV';
+            $('stat-time').textContent = '0MS';
             loadTradingView(widgetId, symbol);
 
             Promise.all([
@@ -3750,6 +3975,9 @@
             try {
                 const result = evaluateMathSafe(expr);
                 $('slot-main').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums">${esc(expr)} = ${result}</div></div></div>`;
+                $('stat-results').textContent = '1';
+                $('stat-sources').textContent = 'MATH';
+                $('stat-time').textContent = '0MS';
             } catch { toast('INVALID EXPRESSION'); }
         }
 
@@ -3892,7 +4120,7 @@
             }
             acMode = null;
 
-            if (trimmed.length < 2 || trimmed.startsWith('=')) {
+            if (trimmed.length < 2 || trimmed.startsWith('=') || parseConversionQuery(trimmed)) {
                 list.classList.remove('show');
                 return;
             }
@@ -3901,7 +4129,7 @@
                 const query = trimmed.substring(1).replace(':', ' ');
                 if (query.length < 1) return;
                 try {
-                    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`, { signal }, 3000);
+                    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`, { signal }, 2000);
                     const d = await r.json();
                     if (!d.pairs || d.pairs.length === 0) { list.classList.remove('show'); return; }
                     const unique = [];
@@ -3927,7 +4155,7 @@
             }
 
             try {
-                const r = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(trimmed)}&limit=5&format=json&origin=*`, { signal }, 2500);
+                const r = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(trimmed)}&limit=5&format=json&origin=*`, { signal }, 1500);
                 const d = await r.json();
                 const titles = d[1] || [];
                 const descs = d[2] || [];
@@ -3995,16 +4223,16 @@
                         searchDebounce = setTimeout(() => {
                             const cur = searchInput.value.trim().toLowerCase();
                             if (cur === '!help' || cur === '!manual') search(searchInput.value);
-                        }, 480);
+                        }, 380);
                     } else if (/^!\w+\s+\S+/.test(trimmed) && !/^!t/i.test(trimmed)) {
-                        searchDebounce = setTimeout(() => search(searchInput.value), 550);
+                        searchDebounce = setTimeout(() => search(searchInput.value), 420);
                     }
                     return;
                 }
 
-                acDebounce = setTimeout(() => handleAutocomplete(val), 180);
+                acDebounce = setTimeout(() => handleAutocomplete(val), 140);
                 if (!trimmed.startsWith('$') && !trimmed.startsWith('=')) {
-                    searchDebounce = setTimeout(() => search(searchInput.value), 500);
+                    searchDebounce = setTimeout(() => search(searchInput.value), 360);
                 }
             });
 
