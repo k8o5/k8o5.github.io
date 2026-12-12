@@ -1282,6 +1282,7 @@
         <div class="shortcuts">
             <span class="shortcut" onclick="searchFor('!n')">GLOBAL NEWS</span>
             <span class="shortcut" onclick="searchFor('$sol:3FkfFXtMDVkKJ6SAouMSK4qYFmErYxSnAUx6vP52pump')">$k8o5</span>
+            <a class="shortcut" href="https://k8o5.com/main">k8o5/</a>
             <span class="shortcut" onclick="searchFor('!help')">!HELP</span>
         </div>
     </section>
@@ -1349,6 +1350,7 @@
                 <div class="widget-body">
                     <div class="bangs-grid" style="margin-bottom:15px;padding-bottom:15px;border-bottom:var(--border-thin)">
                         <span class="bang" onclick="searchFor('!n')">!N NEWS</span>
+                        <span class="bang" onclick="searchFor('!hn')">!HN</span>
                         <span class="bang" onclick="insertBang('!w')">!W WIKI</span>
                         <span class="bang" onclick="insertBang('!g')">!G GITHUB</span>
                         <span class="bang" onclick="insertBang('!p')">!P IMAGES</span>
@@ -1509,10 +1511,10 @@
         let pumpSocket = null;
         let displayedPumpMints = new Set();
 
-        // FAST IN-MEMORY CACHES
         const rateCache = new Map();
         const searchCache = new Map();
         const newsCache = new Map();
+        const hnCache = new Map();
         
         const UI_STRINGS = {
             en: {
@@ -1527,11 +1529,11 @@
 
         const COMMANDS = [
             { cmd: '!n', aliases: ['!news'], cat: 'SEARCH', desc: 'GLOBAL NEWS', immediate: true },
+            { cmd: '!hn', aliases: ['!hackernews'], cat: 'SEARCH', desc: 'HACKER NEWS (NEWEST)', immediate: true },
             { cmd: '!w', aliases: ['!wiki'], cat: 'SEARCH', desc: 'WIKIPEDIA', immediate: false },
             { cmd: '!g', aliases: ['!github'], cat: 'SEARCH', desc: 'GITHUB REPOS', immediate: false },
             { cmd: '!r', aliases: ['!reddit'], cat: 'SEARCH', desc: 'REDDIT THREADS', immediate: false },
             { cmd: '!so', aliases: ['!stack'], cat: 'SEARCH', desc: 'STACKOVERFLOW', immediate: false },
-            { cmd: '!hn', aliases: [], cat: 'SEARCH', desc: 'HACKER NEWS', immediate: true },
             { cmd: '!p', aliases: ['!img'], cat: 'MEDIA', desc: 'IMAGES (WIKI + NASA)', immediate: false },
             { cmd: '!b', aliases: ['!books'], cat: 'MEDIA', desc: 'BOOKS & PAPERS', immediate: false },
             { cmd: '!pg', aliases: [], cat: 'MEDIA', desc: 'GUTENBERG BOOKS', immediate: false },
@@ -1655,7 +1657,6 @@
             const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
             const dd = String(now.getUTCDate()).padStart(2, '0');
 
-            // Fast Direct JSON APIs (land in ~120-250ms)
             tasks.push(
                 fetchWithTimeout(`https://en.wikipedia.org/api/rest_v1/feed/featured/${yyyy}/${mm}/${dd}`, { signal }, 2200)
                     .then(r => r.ok ? r.json() : null)
@@ -1755,7 +1756,6 @@
         const SOURCES = {
             news: { name: 'NEWS', enabled: true, bang: '!n', count: 0,
                 fetch: async (q, signal) => {
-                    // Fast direct APIs for general web search (no slow RSS proxy stalls)
                     const isGeneral = !q || !q.trim();
                     const eq = encodeURIComponent(q || '');
                     const p1 = fetchWithTimeout(
@@ -1795,7 +1795,6 @@
                         snippet: truncateText(stripHtml(i.snippet), 220), meta: { words: i.wordcount }, source: 'wiki'
                     }));
                 },
-                // SINGLE ROUNDTRIP INSTANT SUMMARY
                 instant: async (q, signal) => {
                     try {
                         const p = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=1&prop=extracts|pageprops|info&inprop=url&exintro=1&explaintext=1&format=json&origin=*`, { signal }, 2000);
@@ -1819,14 +1818,14 @@
             hackernews: { name: 'HACKERNEWS', enabled: true, bang: '!hn', count: 0,
                 fetch: async (q, signal) => {
                     const url = !q.trim()
-                        ? `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=10`
-                        : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=8`;
+                        ? `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15`
+                        : `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=10`;
                     const r = await fetchWithTimeout(url, { signal }, 2000);
                     const d = await r.json();
                     return (d.hits || []).filter(h => h.title).map(h => ({
                         title: h.title,
                         url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
-                        snippet: `HACKERNEWS // ${h.points || 0} PTS // ${h.num_comments || 0} CMTS`,
+                        snippet: `BY ${h.author || 'ANON'} // ${h.points || 0} PTS // ${h.num_comments || 0} CMTS`,
                         meta: { score: h.points || 0, comments: h.num_comments || 0, date: h.created_at_i },
                         source: 'hackernews'
                     }));
@@ -2030,6 +2029,9 @@
             bookResults: [],
             newsItems: [],
             newsCategory: 'ALL',
+            hnItems: [],
+            hnTopic: '',
+            hnMode: 'NEWEST',
             history: JSON.parse(localStorage.getItem('sh') || '[]'),
             watchlist: JSON.parse(localStorage.getItem('sw') || '["TSLA","AAPL","BTC","ETH","NVDA"]'),
             bookmarks: JSON.parse(localStorage.getItem('bk') || '[]'),
@@ -2163,10 +2165,8 @@
 
         function parseConversionQuery(q) {
             const s = q.trim();
-            // Pattern 1: "100 usd to eur" / "100$ to €" / "1 btc in usd"
             let m = s.match(/^(-?\d+(?:[.,]\d+)?)\s*([$€£¥]|°?[a-zA-Z]+)\s+(?:to|in|into|=|->)\s+([$€£¥]|°?[a-zA-Z]+)$/i);
             if (m) return { amount: parseFloat(m[1].replace(',', '.')), from: normalizeUnitToken(m[2]), to: normalizeUnitToken(m[3]) };
-            // Pattern 2: "$100 to eur" / "€50 in usd"
             m = s.match(/^([$€£¥])\s*(-?\d+(?:[.,]\d+)?)\s+(?:to|in|into|=|->)\s+([$€£¥]|°?[a-zA-Z]+)$/i);
             if (m) return { amount: parseFloat(m[2].replace(',', '.')), from: normalizeUnitToken(m[1]), to: normalizeUnitToken(m[3]) };
             return null;
@@ -2177,13 +2177,9 @@
             const cached = rateCache.get(from);
             if (cached && now - cached.ts < 300000) return cached.rates;
 
-            // Race ultra-fast jsDelivr currency-api (fiat+crypto) & open.er-api (fiat)
             const p1 = fetchWithTimeout(`https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/${encodeURIComponent(from)}.json`, { signal }, 2000)
                 .then(r => { if (!r.ok) throw 0; return r.json(); })
-                .then(d => {
-                    if (!d || !d[from]) throw 0;
-                    return d[from];
-                });
+                .then(d => { if (!d || !d[from]) throw 0; return d[from]; });
 
             const p2 = fetchWithTimeout(`https://open.er-api.com/v6/latest/${encodeURIComponent(from.toUpperCase())}`, { signal }, 2200)
                 .then(r => { if (!r.ok) throw 0; return r.json(); })
@@ -2205,14 +2201,12 @@
             const { amount, from, to } = parsed;
             if (isNaN(amount)) return null;
 
-            // Temperature (0ms local)
             if (['c', 'f', 'k'].includes(from) && ['c', 'f', 'k'].includes(to)) {
                 let c = from === 'c' ? amount : from === 'f' ? (amount - 32) * 5 / 9 : amount - 273.15;
                 let res = to === 'c' ? c : to === 'f' ? (c * 9 / 5) + 32 : c + 273.15;
                 return { label: 'UNIT CONVERTER', main: `${amount} °${from.toUpperCase()} = ${parseFloat(res.toFixed(2))} °${to.toUpperCase()}`, sub: 'LOCAL CONVERSION', swap: `${amount} ${to} to ${from}`, val: parseFloat(res.toFixed(2)) };
             }
 
-            // Linear Units (0ms local)
             const unitGroups = [
                 { m: 1, km: 1000, cm: 0.01, mm: 0.001, mi: 1609.344, miles: 1609.344, ft: 0.3048, in: 0.0254, yd: 0.9144 },
                 { kg: 1, g: 0.001, mg: 0.000001, lb: 0.45359237, lbs: 0.45359237, oz: 0.0283495 },
@@ -2226,7 +2220,6 @@
                 }
             }
 
-            // Fiat & Crypto Currency (fast CDN race + cache)
             try {
                 const rates = await fetchRatesFor(from, signal);
                 const rate = rates?.[to];
@@ -2445,6 +2438,9 @@
             showLoading();
             $('results-label').textContent = 'SURPRISE ME';
             $('results-info').textContent = 'HUNTING...';
+            $('stat-results').textContent = '...';
+            $('stat-sources').textContent = 'DEX';
+            $('stat-time').textContent = '...';
 
             try {
                 const vowels = "aeiou";
@@ -2455,7 +2451,7 @@
                     query += (i % 2 === 0) ? cons[Math.floor(Math.random() * cons.length)] : vowels[Math.floor(Math.random() * vowels.length)];
                 }
 
-                const res = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${query}`, { signal: activeAbortController.signal }, 2400);
+                const res = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${query}`, { signal: activeAbortController.signal }, 3500);
                 const data = await res.json();
                 if (mySearchId !== activeSearchId) return;
 
@@ -2485,8 +2481,8 @@
             const urlParams = new URLSearchParams(window.location.search);
             const queryParam = urlParams.get('q');
             if (queryParam) {
-                initialQuery = decodeURIComponent(queryParam);
-            } else if (path && path !== 'index.html' && path !== '' && !path.endsWith('.html') && !path.includes(':')) {
+                initialQuery = queryParam;
+            } else if (path && path !== 'index.html' && path !== '' && path !== 'main' && !path.endsWith('.html') && !path.includes(':')) {
                 initialQuery = decodeURIComponent(path).replace(/\/$/, '').replace(/_/g, ' '); 
             }
 
@@ -2707,6 +2703,7 @@
             state.results = [];
             state.bookResults = [];
             state.newsItems = [];
+            state.hnItems = [];
             state.hasSearched = false;
             searchInput.value = '';
             heroEl.classList.remove('compact');
@@ -2759,11 +2756,11 @@
                             <div class="help-section-title">SEARCH &amp; DATA</div>
                             <div class="help-list">
                                 <div class="help-row" onclick="searchFor('!n')"><span class="help-cmd">!n [query]</span><span class="help-desc">Global News</span></div>
+                                <div class="help-row" onclick="searchFor('!hn')"><span class="help-cmd">!hn [query]</span><span class="help-desc">Hacker News (Newest)</span></div>
                                 <div class="help-row" onclick="insertBang('!w')"><span class="help-cmd">!w [query]</span><span class="help-desc">Wikipedia</span></div>
                                 <div class="help-row" onclick="insertBang('!g')"><span class="help-cmd">!g [query]</span><span class="help-desc">GitHub Repos</span></div>
                                 <div class="help-row" onclick="insertBang('!r')"><span class="help-cmd">!r [query]</span><span class="help-desc">Reddit Threads</span></div>
                                 <div class="help-row" onclick="insertBang('!so')"><span class="help-cmd">!so [query]</span><span class="help-desc">StackOverflow</span></div>
-                                <div class="help-row" onclick="searchFor('!hn')"><span class="help-cmd">!hn [query]</span><span class="help-desc">Hacker News</span></div>
                                 <div class="help-row" onclick="insertBang('!p')"><span class="help-cmd">!p [query]</span><span class="help-desc">Images / Media</span></div>
                                 <div class="help-row" onclick="insertBang('!b')"><span class="help-cmd">!b [query]</span><span class="help-desc">Books &amp; Papers</span></div>
                                 <div class="help-row" onclick="insertBang('!pg')"><span class="help-cmd">!pg [query]</span><span class="help-desc">Gutenberg Books</span></div>
@@ -2822,7 +2819,151 @@
             return { text, lang: 'en' };
         }
 
-        // PROGRESSIVE STREAMING GLOBAL NEWS (First articles render in ~180ms, 0ms when cached)
+        async function showHNView(topic, mySearchId, signal, mode = 'NEWEST') {
+            state.viewMode = 'hn';
+            state.hnTopic = topic;
+            state.hnMode = mode;
+            state.query = topic ? `!hn ${topic}` : '!hn';
+            enterResultsLayout();
+            $('slot-dict').innerHTML = '';
+            $('slot-wiki').innerHTML = '';
+
+            const cacheKey = `${mode}|${(topic || '').trim().toLowerCase()}`;
+            const cached = hnCache.get(cacheKey);
+            if (cached && Date.now() - cached.ts < 30000) {
+                state.hnItems = cached.items;
+                SOURCES.hackernews.count = cached.items.length;
+                if ($('c-hackernews')) $('c-hackernews').textContent = cached.items.length;
+                $('stat-results').textContent = cached.items.length;
+                $('stat-sources').textContent = '1';
+                $('stat-time').textContent = '0MS';
+                $('results-label').textContent = `${cached.items.length} ${UI_STRINGS.en.results}`;
+                $('results-info').textContent = `0MS // HACKER NEWS (${mode})`;
+                renderHNResults();
+                return;
+            }
+
+            showLoading();
+            $('results-label').textContent = topic ? `HN: ${topic.toUpperCase()}` : 'HACKER NEWS';
+            $('results-info').textContent = mode;
+
+            const start = performance.now();
+            try {
+                let url;
+                if (mode === 'TOP') {
+                    url = topic
+                        ? `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=30`
+                        : `https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage=30`;
+                } else {
+                    url = topic
+                        ? `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(topic)}&tags=story&hitsPerPage=30`
+                        : `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=30`;
+                }
+
+                const r = await fetchWithTimeout(url, { signal }, 2400);
+                const d = await r.json();
+                if (mySearchId !== activeSearchId) return;
+
+                const items = (d.hits || []).filter(h => h.title).map(h => {
+                    const hnDiscussionUrl = `https://news.ycombinator.com/item?id=${h.objectID}`;
+                    const domain = h.url ? (() => { try { return new URL(h.url).hostname.replace(/^www\./, '').toUpperCase(); } catch { return 'HACKERNEWS'; } })() : 'HN POST';
+                    return {
+                        title: h.title,
+                        url: h.url || hnDiscussionUrl,
+                        hnUrl: hnDiscussionUrl,
+                        snippet: `${domain} // BY ${h.author || 'ANON'} // ${h.points || 0} PTS // ${h.num_comments || 0} CMTS`,
+                        date: h.created_at_i || Math.floor(Date.now() / 1000),
+                        points: h.points || 0,
+                        comments: h.num_comments || 0,
+                        source: domain
+                    };
+                });
+
+                const elapsed = Math.round(performance.now() - start);
+                state.hnItems = items;
+                hnCache.set(cacheKey, { items, ts: Date.now() });
+
+                SOURCES.hackernews.count = items.length;
+                if ($('c-hackernews')) $('c-hackernews').textContent = items.length;
+                $('stat-results').textContent = items.length;
+                $('stat-sources').textContent = '1';
+                $('stat-time').textContent = elapsed + 'MS';
+                $('results-label').textContent = `${items.length} ${UI_STRINGS.en.results}`;
+                $('results-info').textContent = `${elapsed}MS // HACKER NEWS (${mode})`;
+                renderHNResults();
+            } catch (e) {
+                if (mySearchId !== activeSearchId) return;
+                $('slot-main').innerHTML = '<div class="empty-state"><div class="empty-title">FETCH ERROR</div><div class="empty-text">COULD NOT LOAD HACKER NEWS</div></div>';
+            }
+        }
+
+        function renderHNResults() {
+            const main = $('slot-main');
+            main.innerHTML = '';
+
+            const container = document.createElement('div');
+            const headerBar = document.createElement('div');
+            headerBar.className = 'section-header-bar';
+            headerBar.id = 'sec-hn-header';
+
+            const titleSpan = document.createElement('span');
+            titleSpan.textContent = `HACKER NEWS (${state.hnItems.length})`;
+
+            const filterBar = document.createElement('div');
+            filterBar.className = 'news-filter-bar';
+            ['NEWEST', 'TOP'].forEach(mode => {
+                const btn = document.createElement('span');
+                btn.className = `news-filter-btn ${state.hnMode === mode ? 'active' : ''}`;
+                btn.textContent = mode;
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    if (state.hnMode === mode) return;
+                    const mySearchId = ++activeSearchId;
+                    if (activeAbortController) activeAbortController.abort();
+                    activeAbortController = new AbortController();
+                    showHNView(state.hnTopic, mySearchId, activeAbortController.signal, mode);
+                };
+                filterBar.appendChild(btn);
+            });
+
+            headerBar.appendChild(titleSpan);
+            headerBar.appendChild(filterBar);
+
+            const contentArea = document.createElement('div');
+            contentArea.className = 'section-content';
+            contentArea.id = 'sec-hn';
+
+            if (state.hnItems.length === 0) {
+                contentArea.innerHTML = `<div class="empty-state"><div class="empty-title">NO RESULTS</div><div class="empty-text">NO STORIES FOUND</div></div>`;
+            } else {
+                state.hnItems.forEach((r, i) => {
+                    const el = document.createElement('div');
+                    el.className = 'result';
+                    el.innerHTML = `
+                        <div class="result-index">${String(i + 1).padStart(2, '0')}</div>
+                        <div class="result-body">
+                            <div class="result-source">HACKERNEWS // ${esc(r.source)}</div>
+                            <div class="result-title">${esc(r.title)}</div>
+                            <div class="result-url">${esc(r.url)}</div>
+                            <div class="result-snippet">${esc(r.snippet)}</div>
+                            <div class="result-meta">
+                                <span>SCORE: ${fmt(r.points)}</span>
+                                <span style="cursor:pointer;text-decoration:underline" class="hn-cmt-link">CMTS: ${fmt(r.comments)}</span>
+                                <span>${timeAgo(r.date)}</span>
+                            </div>
+                        </div>
+                    `;
+                    el.querySelector('.result-title').onclick = () => window.open(r.url, '_blank');
+                    el.querySelector('.hn-cmt-link').onclick = () => window.open(r.hnUrl, '_blank');
+                    contentArea.appendChild(el);
+                });
+            }
+
+            container.appendChild(headerBar);
+            container.appendChild(contentArea);
+            main.appendChild(container);
+        }
+
         async function showNewsView(topic, mySearchId, signal) {
             const cacheKey = (topic || '').trim().toLowerCase();
             state.viewMode = 'news';
@@ -2990,21 +3131,18 @@
 
             const lower = cleanQuery.toLowerCase();
 
-            // 1. !HELP
             if (lower === '!help' || lower === '!manual') {
                 showHelp();
                 addHistory(cleanQuery);
                 return;
             }
 
-            // 2. !SURPRISE
             if (lower === '!surprise' || lower === '!s') {
                 surpriseMe();
                 addHistory(cleanQuery);
                 return;
             }
 
-            // 3. !PUMP
             if (lower.startsWith('!pump')) {
                 enterResultsLayout();
                 showPumpWidget();
@@ -3012,7 +3150,6 @@
                 return;
             }
 
-            // 4. !WEATHER
             const weatherMatch = cleanQuery.match(/^(?:!weather|!wetter|weather|wetter)\s+(.+)$/i);
             if (weatherMatch) {
                 await showWeatherWidget(weatherMatch[1].trim(), mySearchId, signal);
@@ -3020,15 +3157,20 @@
                 return;
             }
 
-            // 5. !NEWS
             if (lower === '!n' || lower === '!news' || lower.startsWith('!n ') || lower.startsWith('!news ')) {
                 const topic = cleanQuery.replace(/^!(?:n|news)\s*/i, '').trim();
                 await showNewsView(topic, mySearchId, signal);
                 addHistory(cleanQuery);
                 return;
             }
+
+            if (lower === '!hn' || lower === '!hackernews' || lower.startsWith('!hn ') || lower.startsWith('!hackernews ')) {
+                const topic = cleanQuery.replace(/^!(?:hn|hackernews)\s*/i, '').trim();
+                await showHNView(topic, mySearchId, signal, 'NEWEST');
+                addHistory(cleanQuery);
+                return;
+            }
             
-            // 6. SOLANA WALLET
             if (/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(cleanQuery)) {
                 enterResultsLayout();
                 await showWalletProfile(cleanQuery, mySearchId);
@@ -3036,7 +3178,6 @@
                 return;
             }
 
-            // 7. $ CRYPTO / STOCK
             if (cleanQuery.startsWith('$')) {
                 state.viewMode = 'asset';
                 state.query = cleanQuery;
@@ -3044,6 +3185,11 @@
                 $('slot-dict').innerHTML = '';
                 $('slot-wiki').innerHTML = '';
                 $('slot-main').innerHTML = '';
+                $('results-label').textContent = 'LOADING ASSET';
+                $('results-info').textContent = '';
+                $('stat-results').textContent = '...';
+                $('stat-sources').textContent = 'DEX';
+                $('stat-time').textContent = '...';
 
                 const chainMatch = cleanQuery.match(/^\$([a-zA-Z0-9]+):([a-zA-Z0-9]+)$/);
                 if (chainMatch) {
@@ -3053,11 +3199,13 @@
                     if (CHAIN_MAP[chain]) chain = CHAIN_MAP[chain];
                     
                     if (id.length > 20) { 
-                        await showDexWidget(chain, id, null, null, mySearchId, signal);
+                        const ov = (id === K8O5_MINT) ? '$k8o5' : null;
+                        const st = (id === K8O5_MINT) ? 'k8o5' : null;
+                        await showDexWidget(chain, id, ov, st, mySearchId, signal);
                     } else {
                         showLoading();
                         try {
-                            const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(id)}`, { signal }, 2400);
+                            const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(id)}`, { signal }, 4500);
                             const d = await r.json();
                             if (mySearchId !== activeSearchId) return;
                             const matches = (d.pairs || []).filter(p => p.chainId.toLowerCase() === chain);
@@ -3093,7 +3241,7 @@
                     const searchTerm = rawTicker.replace(':', ' ');
                     showLoading();
                     try {
-                        const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchTerm)}`, { signal }, 2400);
+                        const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(searchTerm)}`, { signal }, 4500);
                         const d = await r.json();
                         if (mySearchId !== activeSearchId) return;
                         if (d.pairs && d.pairs.length > 0) {
@@ -3113,7 +3261,6 @@
                 return;
             }
 
-            // 8. !TRANSLATE
             if (lower.startsWith('!t') && (lower === '!t' || /^!t(?:rans)?\s+/i.test(cleanQuery))) {
                 const rest = cleanQuery.replace(/^!t(?:rans)?\s*/i, '').trim();
                 if (!rest) {
@@ -3144,7 +3291,6 @@
 
             enterResultsLayout();
 
-            // 9. INSTANT CALCULATOR (=...) OR INLINE MATH
             if (cleanQuery.startsWith('=') || (!forceWeb && /^[\d\s+\-*/%^().a-zA-Z]+$/.test(cleanQuery) && /[+\-*/^%]/.test(cleanQuery) && /\d/.test(cleanQuery))) {
                 const expr = cleanQuery.startsWith('=') ? cleanQuery.slice(1) : cleanQuery;
                 try {
@@ -3173,7 +3319,6 @@
                 }
             }
 
-            // 10. INSTANT CURRENCY / UNIT CONVERSION (0ms-80ms, NO irrelevant Wikipedia lists!)
             if (!forceWeb && parseConversionQuery(cleanQuery)) {
                 const convStart = performance.now();
                 state.viewMode = 'convert';
@@ -3217,7 +3362,6 @@
                 }
             }
 
-            // 11. UNIVERSAL STREAMING SEARCH
             state.viewMode = 'search';
             let searchQuery = cleanQuery;
             let activeSourceKeys = Object.keys(SOURCES).filter(k => SOURCES[k].enabled);
@@ -3259,7 +3403,6 @@
                 return;
             }
 
-            // Check in-memory search cache for instant back/repeat hits
             const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}`;
             const cachedSearch = searchCache.get(sCacheKey);
             if (cachedSearch && Date.now() - cachedSearch.ts < 120000) {
@@ -3283,7 +3426,6 @@
             showLoading();
             $('results-info').textContent = bangFilterLabel ? bangFilterLabel : '';
 
-            // Skip auto-translate latency for pure ASCII/English unless non-ASCII, OR cap strictly at 900ms
             if (state.autoTranslate && !bangMatch && /[^\x00-\x7F]/.test(searchQuery)) {
                 const trans = await translateQuery(searchQuery, 'en', signal);
                 if (mySearchId !== activeSearchId) return;
@@ -3302,7 +3444,6 @@
             $('slot-dict').innerHTML = '';
             $('slot-wiki').innerHTML = '';
 
-            // 1. Instant Answer (renders immediately in ~100-180ms, does NOT wait for web sources!)
             let resolvedInstant = null;
             let instantPromise = Promise.resolve(null);
             if (cleanQuery.toLowerCase() === 'k8o5') {
@@ -3344,7 +3485,6 @@
                 }
             });
 
-            // 2. Streaming Source Promises (Render immediately as fast sources finish!)
             let streamedResults = [];
             let streamedBooks = [];
             let hasRenderedAny = false;
@@ -3589,23 +3729,119 @@
             };
         }
 
+        async function resolveTokenMarketData(chain, ca, signal) {
+            const CHAIN_MAP = { 'sol': 'solana', 'eth': 'ethereum', 'btc': 'bitcoin', 'poly': 'polygon', 'arb': 'arbitrum', 'base': 'base', 'bsc': 'bsc' };
+            const GECKO_NET_MAP = { 'solana': 'solana', 'ethereum': 'eth', 'base': 'base', 'bsc': 'bsc', 'arbitrum': 'arbitrum', 'polygon': 'polygon_pos' };
+            const normChain = CHAIN_MAP[(chain || 'solana').toLowerCase()] || (chain || 'solana').toLowerCase();
+            const geckoNet = GECKO_NET_MAP[normChain] || normChain;
+
+            // 1. Race DexScreener v1 & latest endpoints (5500ms timeout)
+            const ds1 = fetchWithTimeout(`https://api.dexscreener.com/tokens/v1/${encodeURIComponent(normChain)}/${encodeURIComponent(ca)}`, { signal }, 5500)
+                .then(r => r.ok ? r.json() : [])
+                .then(arr => (Array.isArray(arr) && arr.length > 0) ? arr : null)
+                .catch(() => null);
+
+            const ds2 = fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`, { signal }, 5500)
+                .then(r => r.ok ? r.json() : null)
+                .then(d => (d?.pairs && d.pairs.length > 0) ? d.pairs : null)
+                .catch(() => null);
+
+            const [p1, p2] = await Promise.all([ds1, ds2]);
+            const dsPairs = p1 || p2;
+            if (dsPairs && dsPairs.length > 0) {
+                dsPairs.sort((a, b) => (b.fdv || b.marketCap || 0) - (a.fdv || a.marketCap || 0));
+                return { kind: 'dex', chain: dsPairs[0].chainId, pair: dsPairs[0] };
+            }
+
+            // 2. Fallback: GeckoTerminal + Pump.fun (for unbonded / low-cap / blocked DexScreener)
+            const gtTask = fetchWithTimeout(`https://api.geckoterminal.com/api/v2/networks/${encodeURIComponent(geckoNet)}/tokens/${encodeURIComponent(ca)}?include=top_pools`, { signal }, 4500)
+                .then(r => r.ok ? r.json() : null)
+                .catch(() => null);
+
+            const pfTask = normChain === 'solana'
+                ? fetchWithTimeout(`https://frontend-api-v3.pump.fun/coins/${encodeURIComponent(ca)}`, { signal }, 4500)
+                    .then(r => r.ok ? r.json() : null)
+                    .catch(() => null)
+                : Promise.resolve(null);
+
+            const [gt, pf] = await Promise.all([gtTask, pfTask]);
+
+            if (gt && gt.data && gt.data.attributes) {
+                const tok = gt.data.attributes;
+                const poolObj = gt.included?.[0];
+                const pool = poolObj?.attributes || {};
+                const poolId = poolObj?.id ? poolObj.id.split('_').pop() : ca;
+                return {
+                    kind: 'dex',
+                    chain: normChain,
+                    pair: {
+                        chainId: normChain,
+                        pairAddress: poolId,
+                        baseToken: { name: tok.name || ca, symbol: tok.symbol || (ca === K8O5_MINT ? 'k8o5' : 'TOKEN'), address: ca },
+                        priceUsd: tok.price_usd || pool.base_token_price_usd || '0',
+                        priceChange: { h24: parseFloat(pool.price_change_percentage?.h24 || 0) },
+                        fdv: parseFloat(tok.fdv_usd || tok.market_cap_usd || 0) || null,
+                        volume: { h24: parseFloat(tok.volume_usd?.h24 || pool.volume_usd?.h24 || 0) || null },
+                        liquidity: { usd: parseFloat(tok.total_reserve_in_usd || pool.reserve_in_usd || 0) || null },
+                        info: { imageUrl: tok.image_url && tok.image_url !== 'missing.png' ? tok.image_url : null },
+                        txns: { h24: { buys: pool.transactions?.h24?.buys || 0, sells: pool.transactions?.h24?.sells || 0 } }
+                    }
+                };
+            }
+
+            if (pf && (pf.mint || pf.symbol)) {
+                const poolAddr = pf.raydium_pool || pf.pump_swap_pool || ca;
+                const estPrice = pf.usd_market_cap ? (pf.usd_market_cap / 1e9).toFixed(8) : '0';
+                return {
+                    kind: 'pump',
+                    chain: 'solana',
+                    pair: {
+                        chainId: 'solana',
+                        pairAddress: poolAddr,
+                        baseToken: { name: pf.name || 'Pump Token', symbol: pf.symbol || 'k8o5', address: ca },
+                        priceUsd: estPrice,
+                        priceChange: { h24: 0 },
+                        fdv: pf.usd_market_cap || null,
+                        volume: { h24: null },
+                        liquidity: { usd: null },
+                        info: { imageUrl: pf.image_uri || null },
+                        txns: { h24: { buys: 0, sells: 0 } }
+                    }
+                };
+            }
+
+            // 3. Final graceful fallback if network/adblocker blocks APIs
+            return {
+                kind: 'fallback',
+                chain: normChain,
+                pair: {
+                    chainId: normChain,
+                    pairAddress: ca,
+                    baseToken: { name: ca === K8O5_MINT ? 'k8o5' : ca, symbol: ca === K8O5_MINT ? 'k8o5' : 'TOKEN', address: ca },
+                    priceUsd: '—',
+                    priceChange: { h24: 0 },
+                    fdv: null,
+                    volume: { h24: null },
+                    liquidity: { usd: null },
+                    info: { imageUrl: null },
+                    txns: { h24: { buys: 0, sells: 0 } }
+                }
+            };
+        }
+
         async function showDexWidget(chain, ca, overrideTicker, searchTicker, mySearchId, signal) {
             const start = performance.now();
             showLoading();
             try {
-                const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/tokens/${encodeURIComponent(ca)}`, { signal }, 2400);
-                const d = await r.json();
+                const resolved = await resolveTokenMarketData(chain, ca, signal);
                 if (mySearchId !== activeSearchId) return;
 
-                if (d.pairs) d.pairs.sort((a, b) => (b.fdv || 0) - (a.fdv || 0));
-                const p = d.pairs?.[0] || null;
-                if (!p) throw new Error('No data');
-
-                const price = p.priceUsd;
-                const change = p.priceChange.h24;
+                const p = resolved.pair;
+                const price = p.priceUsd || '0';
+                const change = p.priceChange?.h24 ?? 0;
                 const ticker = overrideTicker || `$${p.baseToken.symbol}`;
-                const finalChain = p.chainId; 
-                const pairAddress = p.pairAddress;
+                const finalChain = p.chainId || resolved.chain;
+                const pairAddress = p.pairAddress || ca;
                 const img = p.info?.imageUrl || 'data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 fill=%22%23333%22/><text x=%2250%22 y=%2250%22 fill=%22white%22 text-anchor=%22middle%22 dy=%22.35em%22>?</text></svg>';
 
                 const mcap = p.fdv ? `$${fmt(p.fdv)}` : 'N/A';
@@ -3618,6 +3854,7 @@
                 const totalTx = h24.buys + h24.sells;
                 const buyPct = totalTx > 0 ? (h24.buys / totalTx * 100) : 50;
                 const newsTicker = searchTicker || p.baseToken.symbol;
+                const priceDisplay = price === '—' ? '—' : `$${price}`;
 
                 $('slot-main').innerHTML = `
                     <div class="token-dashboard">
@@ -3630,7 +3867,7 @@
                                 </div>
                             </div>
                             <div class="token-metrics-grid">
-                                <div class="metric-card"><span class="metric-label">PRICE USD</span><span class="metric-value ${change >= 0 ? 'green' : 'red'}">$${esc(price)}</span></div>
+                                <div class="metric-card"><span class="metric-label">PRICE USD</span><span class="metric-value ${change >= 0 ? 'green' : 'red'}">${esc(priceDisplay)}</span></div>
                                 <div class="metric-card"><span class="metric-label">24H CHG</span><span class="metric-value ${change >= 0 ? 'green' : 'red'}">${change}%</span></div>
                                 <div class="metric-card"><span class="metric-label">MARKET CAP</span><span class="metric-value">${mcap}</span></div>
                                 <div class="metric-card"><span class="metric-label">VOLUME 24H</span><span class="metric-value">${vol}</span></div>
@@ -3645,6 +3882,7 @@
                                 <div class="action-pill" onclick="window.open('${esc(bubblemapsUrl)}','_blank')">BUBBLEMAPS</div>
                                 <div class="action-pill" onclick="window.open('https://photon-sol.tinyastro.io/en/lp/${esc(pairAddress)}','_blank')">PHOTON</div>
                                 <div class="action-pill" onclick="window.open('https://solscan.io/token/${esc(ca)}','_blank')">SOLSCAN</div>
+                                ${finalChain === 'solana' ? `<div class="action-pill" onclick="window.open('https://pump.fun/coin/${esc(ca)}','_blank')">PUMP.FUN</div>` : ''}
                             </div>
                         </div>
                         <div style="height:500px;width:100%;position:relative;">
@@ -3671,7 +3909,7 @@
                 $('results-label').textContent = `ASSET: ${ticker}`;
                 $('results-info').textContent = `${finalChain.toUpperCase()}`;
                 $('stat-results').textContent = '1';
-                $('stat-sources').textContent = 'DEX';
+                $('stat-sources').textContent = resolved.kind === 'pump' ? 'PUMP' : 'DEX';
                 $('stat-time').textContent = Math.round(performance.now() - start) + 'MS';
 
                 Promise.all([
@@ -3705,6 +3943,11 @@
                 }).catch(() => {});
             } catch (e) {
                 if (mySearchId !== activeSearchId) return;
+                $('results-label').textContent = 'ERROR';
+                $('results-info').textContent = 'DEX';
+                $('stat-results').textContent = '0';
+                $('stat-sources').textContent = 'DEX';
+                $('stat-time').textContent = Math.round(performance.now() - start) + 'MS';
                 $('slot-main').innerHTML = '<div class="empty-state"><div class="empty-title">FETCH ERROR</div><div class="empty-text">TOKEN NOT FOUND OR INVALID ADDRESS</div></div>';
             }
         }
@@ -4129,7 +4372,7 @@
                 const query = trimmed.substring(1).replace(':', ' ');
                 if (query.length < 1) return;
                 try {
-                    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`, { signal }, 2000);
+                    const r = await fetchWithTimeout(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(query)}`, { signal }, 2500);
                     const d = await r.json();
                     if (!d.pairs || d.pairs.length === 0) { list.classList.remove('show'); return; }
                     const unique = [];
