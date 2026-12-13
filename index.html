@@ -1417,8 +1417,8 @@
                 </div>
                 <div class="widget-body" style="padding:0;">
                     <div style="padding:12px;border-bottom:var(--border);line-height:1.55">
-                        <label><input id="direct-web-toggle" type="checkbox"> GENERAL WEB · TAVILY</label>
-                        <small style="display:block">Sends normal searches to Tavily. No login or key; provider limits apply.</small>
+                        <label><input id="direct-web-toggle" type="checkbox"> GENERAL WEB · TAVILY + PURILI</label>
+                        <small style="display:block">Searches Tavily, with Purili as a backup. No key required; provider limits apply.</small>
                     </div>
                     <div class="v-toggle-container" onclick="toggleAutoTranslate()">
                         <div class="v-label">
@@ -2032,15 +2032,49 @@
             const words=q.trim().split(/\s+/), result=words.filter(w=>!/^(the|a|an|in|for|to|on|of|by|how|what|is|best|guide|walkthrough|tutorial|für|der|die|das|wie|was|anleitung)$/i.test(w));
             return words.length>=4&&result.length>=2&&result.length<words.length?result.join(' '):'';
         }
+        let tavilyRetryAfter=0;
+        async function fetchBackupWeb(q,signal) {
+            const url='https://puri.li/api/search?q='+encodeURIComponent(q)+'&limit=8';
+            const r=await fetchWithTimeout(url,{signal,credentials:'omit',cache:'no-store'},6000);
+            if(!r.ok)throw Object.assign(new Error('Backup source HTTP '+r.status),{status:r.status});
+            const data=await r.json();if(!Array.isArray(data.results))throw new Error('Invalid backup response');
+            const terms=[...new Set(webTokens(q))].filter(t=>t.length>=4&&!/^(datasheets?|datenblatter?|datenblatt|fiche|technique|technical|cable|kabel|sheet|specification|kaufen|buy|online|minimaler|biegeradius|guide|manual|website|filetype|www|https)$/i.test(t));
+            const model=terms.filter(t=>/^\d{4,}$/.test(t));
+            return data.results.flatMap((row,i)=>{
+                if(!row||typeof row.title!=='string'||typeof row.url!=='string')return [];
+                let u;try{u=new URL(row.url)}catch{return []}
+                if(!/^https?:$/.test(u.protocol)||u.username||u.password)return [];
+                const snippet=typeof row.description==='string'?row.description.replace(/<[^>]*>/g,'').slice(0,360):'';
+                const sample=webTokens(row.title+' '+snippet+' '+u.href);
+                if(model.length&&!model.every(t=>sample.includes(t)))return [];
+                const families=[...q.matchAll(/\b[a-z]{2,}(?:-[a-z]{1,6})+\b/gi)].map(m=>webTokens(m[0]).join('')).filter(t=>t.length>=3);
+                if(!terms.length&&families.length&&!families.some(t=>sample.join('').includes(t)))return [];
+                if(terms.length&&terms.filter(t=>sample.includes(t)).length<Math.min(terms.length,terms.length>=4?3:2)){
+                    // A specific family such as a hyphenated product series can identify the subject.
+                    const families=[...q.matchAll(/\b[a-z]{2,}(?:-[a-z]{1,6})+\b/gi)].map(m=>webTokens(m[0]).join(''));
+                    if(!families.some(t=>t.length>=3&&sample.join('').includes(t)))return [];
+                }
+                const hit={title:row.title.slice(0,230),url:u.href,snippet,source:'purili',webRank:i};
+                return matchesSearchConstraints(hit,q)?[hit]:[];
+            });
+        }
         async function fetchGeneralWeb(q,signal) {
+            if(Date.now()<tavilyRetryAfter)throw Object.assign(new Error('Tavily cooldown'),{status:429});
             if(q.length>350)throw new Error('Web source query is too long');
             const r=await fetchWithTimeout('https://api.tavily.com/search',{
                 method:'POST',signal,credentials:'omit',cache:'no-store',
                 headers:{'Content-Type':'application/json','X-Tavily-Access-Mode':'keyless','X-Client-Source':'k8o5-standalone'},
                 body:JSON.stringify({query:q,search_depth:'basic',max_results:8,include_answer:false})
             },10000);
-            if(!r.ok)throw Object.assign(new Error('Web source HTTP '+r.status),{status:r.status});
-            const data=await r.json();if(!Array.isArray(data.results))throw new Error('Invalid web response');
+            const data=await r.json().catch(()=>null);
+            const providerError=data?.error;
+            const limited=r.status===429||/rate|quota|limit|exhausted/i.test(String(providerError?.code||''));
+            if(limited){
+                const seconds=Number(providerError?.retry_after_seconds||r.headers.get('Retry-After'))||60;
+                tavilyRetryAfter=Date.now()+Math.min(3600,Math.max(1,seconds))*1000;
+            }
+            if(!r.ok||providerError)throw Object.assign(new Error('Tavily response '+r.status),{status:limited?429:r.status});
+            if(!Array.isArray(data?.results))throw new Error('Invalid web response');
             return data.results.flatMap((row,i)=>{
                 if(!row||typeof row.title!=='string'||typeof row.url!=='string')return [];
                 let url;try{url=new URL(row.url)}catch{return []}
@@ -2900,7 +2934,7 @@
                                 <div class="help-row" onclick="insertBang('!b')"><span class="help-cmd">!b [query]</span><span class="help-desc">Books &amp; Papers</span></div>
                                 <div class="help-row" onclick="insertBang('!pg')"><span class="help-cmd">!pg [query]</span><span class="help-desc">Gutenberg Books</span></div>
                                 <div class="help-row" onclick="insertBang('!d')"><span class="help-cmd">!d [word]</span><span class="help-desc">Dictionary</span></div>
-                                <div class="help-row"><span class="help-cmd">DATASHEET</span><span class="help-desc">Try datasheet, Datenblatt or fiche technique. Adds a PDF search when needed, without a country filter.</span></div>
+                                <div class="help-row"><span class="help-cmd">DATASHEET</span><span class="help-desc">Adds a PDF search when needed.</span></div>
                                 <div class="help-row"><span class="help-cmd">"EXACT PHRASE"</span><span class="help-desc">Matches visible result metadata. When no match can be verified, retry without quotes.</span></div>
                                 <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Only results from the specified domain.</span></div>
                                 <div class="help-row"><span class="help-cmd">LANGUAGE</span><span class="help-desc">Original query first. Optional English fallback for weak results.</span></div>
@@ -3546,6 +3580,7 @@
             const useWeb = !bangMatch && directWebEnabled && searchQuery.length<=350;
             const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}|${useWeb?'tavily-direct':''}`;
             const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb);
+            let backupAttempted=false,backupHits=0,staleUsed=false;
             const hitSources=new Set();
             const sourceInfo=(withHits,attempted)=>`${attempted} CHECKED · ${withHits} WITH HITS`;
             const setSourceStats=(withHits,attempted)=>{
@@ -3638,9 +3673,9 @@
                 const total=sorted.length+books.length;
                 const elapsed=Math.round(performance.now()-start);
                 $('stat-results').textContent=total;
-                setSourceStats(hitSources.size,attemptedSources);
+                setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted));
                 $('stat-time').textContent=elapsed+'MS';
-                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources);
+                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted));
                 $('results-label').textContent=total+' '+UI_STRINGS.en.results;
                 if(total||final){
                     state.results=sorted;
@@ -3734,15 +3769,46 @@
                     if(rows.length){retryQuery=alternate;hitSources.add('tavily');streamedResults.push(...rows);}
                 }catch{webFailed=true;}
             }
+            if(useWeb&&(webFailed||docLookupFailed||(!streamedResults.some(r=>r.type!=='image'&&matchesSearchConstraints(r,searchQuery))&&!streamedBooks.length&&!resolvedInstant))){
+                backupAttempted=true;
+                $('results-info').textContent+=' // CHECKING BACKUP SOURCE';
+                try {
+                    const hits=await fetchBackupWeb(searchQuery,signal);
+                    if(mySearchId!==activeSearchId)return;
+                    backupHits=hits.length;
+                    if(backupHits){streamedResults.push(...hits);hitSources.add('purili');}
+                } catch { if(mySearchId!==activeSearchId)return; }
+                if(webFailed&&!backupHits&&!streamedResults.some(r=>r.type!=='image')&&cachedSearch?.results?.length){
+                    streamedResults.push(...cachedSearch.results);
+                    streamedBooks.push(...(cachedSearch.bookResults||[]));
+                    staleUsed=true;
+                }
+            }
             clearTimeout(renderBatchTimer);
             if (mySearchId !== activeSearchId) return;
-
             updateStreamingUI(true);
+            if(webFailed||docLookupFailed||backupAttempted){
+                const note=document.createElement('div');
+                note.className='section-header-bar';
+                note.setAttribute('role','status');
+                const pieces=[];
+                if(webFailed)pieces.push(webLimited?'TAVILY RATE LIMIT':'TAVILY UNAVAILABLE');
+                else if(docLookupFailed)pieces.push('PDF SEARCH UNAVAILABLE');
+                if(backupHits)pieces.push('PURILI BACKUP: '+backupHits+' MATCHES');
+                else if(backupAttempted)pieces.push('NO VERIFIED BACKUP MATCH');
+                if(staleUsed)pieces.push('SHOWING EARLIER RESULTS');
+                note.textContent=pieces.join(' // ');
+                $('slot-main').prepend(note);
+                if(webFailed&&!state.results.length&&!state.bookResults.length&&!resolvedInstant){
+                    const empty=$('slot-main').querySelector('.empty-title');
+                    if(empty)empty.textContent='WEB INCOMPLETE — NO MATCH VERIFIED';
+                }
+            }
             if(retryQuery)$('results-info').textContent+=' // BROADER QUERY: '+retryQuery;
             if(englishFallback)$('results-info').textContent+=' // ENGLISH FALLBACK';
             if(docNote)$('results-info').textContent+=' // '+docNote;
             if(webFailed)$('results-info').textContent+=webLimited?' // TAVILY RATE LIMIT':' // WEB SOURCE UNAVAILABLE';
-            if(!webFailed&&!docLookupFailed&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
+            if(!webFailed&&!docLookupFailed&&!backupAttempted&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
                 docNote,
                 withHits: hitSources.size,
                 fallback: englishFallback,
