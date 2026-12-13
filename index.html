@@ -1416,6 +1416,10 @@
                     <span class="widget-toggle">+</span>
                 </div>
                 <div class="widget-body" style="padding:0;">
+                    <div style="padding:12px;border-bottom:var(--border);line-height:1.55">
+                        <label><input id="direct-web-toggle" type="checkbox"> GENERAL WEB · TAVILY</label>
+                        <small style="display:block">Sends normal searches to Tavily. No login or key; provider limits apply.</small>
+                    </div>
                     <div class="v-toggle-container" onclick="toggleAutoTranslate()">
                         <div class="v-label">
                             <svg viewBox="0 0 24 24" class="icon-sm" fill="none" stroke="currentColor"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
@@ -1443,7 +1447,7 @@
     <footer class="footer">
         <div class="footer-group-left" onclick="fullReset()" style="cursor:pointer" title="HOME">
             <div class="footer-logo">k8o5</div>
-            <span id="txt-no-tracking">NO TRACKING</span>
+            <span id="txt-no-tracking" title="Regular searches may be sent to third-party providers">NO ACCOUNT REQUIRED</span>
         </div>
         <div class="footer-group-right">
             <span id="clock">00:00:00</span>
@@ -1521,7 +1525,7 @@
                 results: 'RESULTS', sources: 'SOURCES', latency: 'LATENCY',
                 watchlist: 'WATCHLIST', world_time: 'WORLD TIME', shortcuts: 'SHORTCUTS & BANGS',
                 history: 'HISTORY', sources_data: 'SOURCES & DATA',
-                no_tracking: 'NO TRACKING', ready: 'READY', manual: 'MANUAL', calculator: 'CALCULATOR',
+                no_tracking: 'NO ACCOUNT REQUIRED', ready: 'READY', manual: 'MANUAL', calculator: 'CALCULATOR',
                 local: 'LOCAL', images: 'IMAGES', books: 'BOOKS & PAPERS',
                 web_results: 'WEB RESULTS', no_results: 'NO RESULTS', try_diff: 'TRY DIFFERENT KEYWORDS'
             }
@@ -1921,6 +1925,62 @@
             }
         };
 
+        const standaloneStorage = {
+            memory: new Map(),
+            getItem(key) { try { return window.localStorage.getItem(key); } catch { return this.memory.get(key) ?? null; } },
+            setItem(key,value) { try { window.localStorage.setItem(key,value); } catch { this.memory.set(key,String(value)); } },
+            removeItem(key) { this.memory.delete(key); try { window.localStorage.removeItem(key); } catch {} }
+        };
+        let directWebEnabled = standaloneStorage.getItem('k8o5-direct-web') !== 'off';
+        function webTokens(s) {
+            return String(s||'').toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]+/gu)||[];
+        }
+        function rankWebResults(items, q) {
+            const query=webTokens(q), terms=[...new Set(query)], phrase=query.join(' '), best=new Map(), images=[];
+            for(const r of items) {
+                if(r.type==='image'){images.push(r);continue}
+                let u; try{u=new URL(r.url)}catch{continue}
+                if(!/^https?:$/.test(u.protocol))continue;
+                u.hash=''; for(const k of [...u.searchParams.keys()])if(/^(utm_.+|fbclid|gclid)$/i.test(k))u.searchParams.delete(k);
+                const key=u.hostname.replace(/^www\./,'')+(u.pathname.replace(/\/$/,'')||'/')+u.search;
+                const t=webTokens(r.title), title=new Set(t), snippet=new Set(webTokens(r.snippet)), domain=new Set(webTokens(u.hostname));
+                const score=terms.reduce((n,x)=>n+(title.has(x)?9:snippet.has(x)?3:0)+(domain.has(x)?2:0),0)
+                    +(phrase&&t.join(' ')===phrase?45:0)+(phrase&&(' '+t.join(' ')+' ').includes(' '+phrase+' ')?13:0)
+                    +(Number.isInteger(r.webRank)?Math.max(0,8-r.webRank):0);
+                const old=best.get(key);
+                if(!old||score>old.score||(score===old.score&&(r.webRank??99)<(old.r.webRank??99)))best.set(key,{score,r});
+            }
+            return [...best.values()].sort((a,b)=>b.score-a.score||String(a.r.url).localeCompare(String(b.r.url))).map(x=>x.r).concat(images);
+        }
+        function relaxedWebQuery(q) {
+            if(/["“”]|(?:^|\s)[-\w]+:/.test(q))return '';
+            const words=q.trim().split(/\s+/), result=words.filter(w=>!/^(the|a|an|in|for|to|on|of|by|how|what|is|best|guide|walkthrough|tutorial|für|der|die|das|wie|was|anleitung)$/i.test(w));
+            return words.length>=4&&result.length>=2&&result.length<words.length?result.join(' '):'';
+        }
+        async function fetchGeneralWeb(q,signal) {
+            if(q.length>350)throw new Error('Web source query is too long');
+            const r=await fetchWithTimeout('https://api.tavily.com/search',{
+                method:'POST',signal,credentials:'omit',cache:'no-store',
+                headers:{'Content-Type':'application/json','X-Tavily-Access-Mode':'keyless','X-Client-Source':'k8o5-standalone'},
+                body:JSON.stringify({query:q,search_depth:'basic',max_results:8,include_answer:false})
+            },10000);
+            if(!r.ok)throw Object.assign(new Error('Web source HTTP '+r.status),{status:r.status});
+            const data=await r.json();if(!Array.isArray(data.results))throw new Error('Invalid web response');
+            return data.results.flatMap((row,i)=>{
+                if(!row||typeof row.title!=='string'||typeof row.url!=='string')return [];
+                let url;try{url=new URL(row.url)}catch{return []}
+                if(!/^https?:$/.test(url.protocol)||url.username||url.password)return [];
+                return [{title:row.title.slice(0,230),url:url.href,snippet:typeof row.content==='string'?row.content.replace(/<[^>]*>/g,'').slice(0,360):'',source:'tavily',webRank:i}];
+            });
+        }
+        const directToggle=document.getElementById('direct-web-toggle');
+        directToggle.checked=directWebEnabled;
+        directToggle.addEventListener('change',()=>{
+            directWebEnabled=directToggle.checked;
+            standaloneStorage.setItem('k8o5-direct-web',directWebEnabled?'on':'off');
+            searchCache.clear();
+        });
+
         const BOOK_SOURCES = {
             gutenberg: { name: 'GUTENBERG', enabled: true, bang: '!pg', count: 0,
                 fetch: async (q, signal) => {
@@ -2032,11 +2092,11 @@
             hnItems: [],
             hnTopic: '',
             hnMode: 'NEWEST',
-            history: JSON.parse(localStorage.getItem('sh') || '[]'),
-            watchlist: JSON.parse(localStorage.getItem('sw') || '["TSLA","AAPL","BTC","ETH","NVDA"]'),
-            bookmarks: JSON.parse(localStorage.getItem('bk') || '[]'),
-            autoTranslate: localStorage.getItem('autoTranslate') !== 'false',
-            desktopMode: localStorage.getItem('desktopMode') === 'true',
+            history: JSON.parse(standaloneStorage.getItem('sh') || '[]'),
+            watchlist: JSON.parse(standaloneStorage.getItem('sw') || '["TSLA","AAPL","BTC","ETH","NVDA"]'),
+            bookmarks: JSON.parse(standaloneStorage.getItem('bk') || '[]'),
+            autoTranslate: standaloneStorage.getItem('autoTranslate') !== 'false',
+            desktopMode: standaloneStorage.getItem('desktopMode') === 'true',
             uiLang: 'en',
             hasSearched: false
         };
@@ -2058,7 +2118,7 @@
         }
 
         function loadSettings() {
-            const saved = localStorage.getItem('k8o5_sources');
+            const saved = standaloneStorage.getItem('k8o5_sources');
             if (saved) {
                 try {
                     const settings = JSON.parse(saved);
@@ -2078,7 +2138,7 @@
             const settings = { sources: {}, books: {} };
             for (const k in SOURCES) settings.sources[k] = SOURCES[k].enabled;
             for (const k in BOOK_SOURCES) settings.books[k] = BOOK_SOURCES[k].enabled;
-            localStorage.setItem('k8o5_sources', JSON.stringify(settings));
+            standaloneStorage.setItem('k8o5_sources', JSON.stringify(settings));
         }
 
         function evaluateMathSafe(input) {
@@ -2339,7 +2399,7 @@
             }
             if (state.bookmarks.some(b => b.url === url)) { toast('ALREADY BOOKMARKED'); return; }
             state.bookmarks.push({ title: String(title).toUpperCase(), url });
-            localStorage.setItem('bk', JSON.stringify(state.bookmarks));
+            standaloneStorage.setItem('bk', JSON.stringify(state.bookmarks));
             renderBookmarks();
             toast('BOOKMARK ADDED');
         }
@@ -2351,7 +2411,7 @@
 
         function removeBookmark(url) {
             state.bookmarks = state.bookmarks.filter(b => b.url !== url);
-            localStorage.setItem('bk', JSON.stringify(state.bookmarks));
+            standaloneStorage.setItem('bk', JSON.stringify(state.bookmarks));
             renderBookmarks();
             toast('BOOKMARK REMOVED');
         }
@@ -2476,14 +2536,14 @@
         }
 
         function init() {
-            const path = window.location.pathname.substring(1); 
+            const path = /^https?:$/.test(window.location.protocol) ? window.location.pathname.substring(1) : ''; 
             let initialQuery = '';
             const urlParams = new URLSearchParams(window.location.search);
             const queryParam = urlParams.get('q');
             if (queryParam) {
                 initialQuery = queryParam;
             } else if (path && path !== 'index.html' && path !== '' && path !== 'main' && !path.endsWith('.html') && !path.includes(':')) {
-                initialQuery = decodeURIComponent(path).replace(/\/$/, '').replace(/_/g, ' '); 
+                try { initialQuery = decodeURIComponent(path).replace(/\/$/, '').replace(/_/g, ' '); } catch {} 
             }
 
             loadSettings(); 
@@ -2513,7 +2573,7 @@
         function initTheme() {
             const hour = new Date().getHours();
             const isDay = hour >= 7 && hour < 19;
-            const savedTheme = localStorage.getItem('theme');
+            const savedTheme = standaloneStorage.getItem('theme');
             if (savedTheme === 'light' || (!savedTheme && isDay)) {
                 document.body.classList.add('light-mode');
             } else {
@@ -2524,12 +2584,12 @@
         function toggleTheme() {
             document.body.classList.toggle('light-mode');
             const isLight = document.body.classList.contains('light-mode');
-            localStorage.setItem('theme', isLight ? 'light' : 'dark');
+            standaloneStorage.setItem('theme', isLight ? 'light' : 'dark');
         }
         
         function toggleAutoTranslate() {
             state.autoTranslate = !state.autoTranslate;
-            localStorage.setItem('autoTranslate', state.autoTranslate);
+            standaloneStorage.setItem('autoTranslate', state.autoTranslate);
             updateTranslationToggleUI();
             if (state.viewMode === 'search' && state.query) search(state.query, true);
             toast(state.autoTranslate ? 'AUTO-TRANSLATE ENABLED' : 'AUTO-TRANSLATE DISABLED');
@@ -2543,7 +2603,7 @@
         
         function toggleDesktopMode() {
             state.desktopMode = !state.desktopMode;
-            localStorage.setItem('desktopMode', state.desktopMode);
+            standaloneStorage.setItem('desktopMode', state.desktopMode);
             updateDesktopToggleUI();
             if (!state.desktopMode) document.body.classList.add('mobile-mode');
             else document.body.classList.remove('mobile-mode');
@@ -2673,7 +2733,7 @@
             if (!exists) {
                 const newItem = label ? { id: ticker, label } : ticker;
                 state.watchlist.push(newItem);
-                localStorage.setItem('sw', JSON.stringify(state.watchlist));
+                standaloneStorage.setItem('sw', JSON.stringify(state.watchlist));
                 renderWatchlist();
                 toast(`ADDED ${label || ticker}`);
             }
@@ -2681,7 +2741,7 @@
 
         function removeFromWatchlist(ticker) {
             state.watchlist = state.watchlist.filter(t => (typeof t === 'string' ? t !== ticker : t.id !== ticker));
-            localStorage.setItem('sw', JSON.stringify(state.watchlist));
+            standaloneStorage.setItem('sw', JSON.stringify(state.watchlist));
             renderWatchlist();
             toast(`REMOVED ${ticker}`);
         }
@@ -3403,7 +3463,8 @@
                 return;
             }
 
-            const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}`;
+            const useWeb = !bangMatch && directWebEnabled && searchQuery.length<=350;
+            const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}|${useWeb?'tavily-direct':''}`;
             const cachedSearch = searchCache.get(sCacheKey);
             if (cachedSearch && Date.now() - cachedSearch.ts < 120000) {
                 state.query = cleanQuery;
@@ -3414,7 +3475,7 @@
                 if (cachedSearch.instant) showInstant(cachedSearch.instant, cachedSearch.instant.type);
                 const total = state.results.length + state.bookResults.length;
                 $('stat-results').textContent = total;
-                $('stat-sources').textContent = activeSourceKeys.length + activeBookKeys.length;
+                $('stat-sources').textContent = activeSourceKeys.length + activeBookKeys.length + Number(useWeb);
                 $('stat-time').textContent = '0MS';
                 $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
                 $('results-info').textContent = '0MS // CACHED';
@@ -3494,7 +3555,7 @@
                 if (mySearchId !== activeSearchId) return;
                 const total = streamedResults.length + streamedBooks.length;
                 const elapsed = Math.round(performance.now() - start);
-                const totalSources = activeSourceKeys.length + activeBookKeys.length;
+                const totalSources = activeSourceKeys.length + activeBookKeys.length + Number(useWeb);
                 $('stat-results').textContent = total;
                 $('stat-sources').textContent = totalSources;
                 $('stat-time').textContent = elapsed + 'MS';
@@ -3504,7 +3565,7 @@
                 $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
 
                 if (total > 0 || final) {
-                    state.results = streamedResults;
+                    state.results = bangFilterLabel ? streamedResults : rankWebResults(streamedResults,searchQuery);
                     state.bookResults = streamedBooks;
                     renderResults();
                 }
@@ -3550,13 +3611,28 @@
                 } catch (e) { return []; }
             });
 
-            await Promise.allSettled([instantPromise, ...sourcePromises, ...bookPromises]);
+            let webFailed=false, webLimited=false, retryQuery='';
+            const webTask=useWeb?fetchGeneralWeb(searchQuery,signal).then(rows=>{
+                if(mySearchId===activeSearchId&&rows.length){streamedResults.push(...rows);scheduleStreamRender();}
+            }).catch(e=>{webFailed=true;webLimited=e?.status===429;}):Promise.resolve();
+            await Promise.allSettled([instantPromise, webTask, ...sourcePromises, ...bookPromises]);
+            if(mySearchId!==activeSearchId)return;
+            if(useWeb&&!webFailed&&!streamedResults.some(r=>r.type!=='image')&&!streamedBooks.length){
+                const alternate=relaxedWebQuery(searchQuery);
+                if(alternate)try{
+                    const rows=await fetchGeneralWeb(alternate,signal);
+                    if(mySearchId!==activeSearchId)return;
+                    if(rows.length){retryQuery=alternate;streamedResults.push(...rows);}
+                }catch{webFailed=true;}
+            }
             clearTimeout(renderBatchTimer);
             if (mySearchId !== activeSearchId) return;
 
             updateStreamingUI(true);
-            searchCache.set(sCacheKey, {
-                results: streamedResults,
+            if(retryQuery)$('results-info').textContent+=' // BROADER QUERY: '+retryQuery;
+            if(webFailed)$('results-info').textContent+=webLimited?' // TAVILY RATE LIMIT':' // WEB SOURCE UNAVAILABLE';
+            if(!webFailed&&!retryQuery&&(streamedResults.length||streamedBooks.length||resolvedInstant))searchCache.set(sCacheKey, {
+                results: state.results,
                 bookResults: streamedBooks,
                 instant: resolvedInstant,
                 ts: Date.now()
@@ -4206,7 +4282,8 @@
             }
 
             if (state.results.length === 0 && (!state.bookResults || state.bookResults.length === 0) && !$('slot-wiki').innerHTML && !$('slot-dict').innerHTML) {
-                main.innerHTML = `<div class="empty-state"><div class="empty-title">${s.no_results}</div><div class="empty-text">${s.try_diff}</div></div>`;
+                const external = state.query && !state.query.startsWith('!') ? ' <a class="header-btn" target="_blank" rel="noopener noreferrer" href="https://search.brave.com/search?q='+encodeURIComponent(state.query)+'">SEARCH WEB ↗</a>' : '';
+                main.innerHTML = `<div class="empty-state"><div class="empty-title">${s.no_results}</div><div class="empty-text">${s.try_diff}${external}</div></div>`;
             }
         }
 
@@ -4228,14 +4305,14 @@
             state.history = state.history.filter(h => h.q !== q);
             state.history.unshift({ q, t: Date.now() });
             state.history = state.history.slice(0, 20);
-            localStorage.setItem('sh', JSON.stringify(state.history));
+            standaloneStorage.setItem('sh', JSON.stringify(state.history));
             renderHistory();
         }
 
         function clearHistory() {
             state.history = [];
-            localStorage.removeItem('sh');
-            localStorage.removeItem('k8o5_sources'); 
+            standaloneStorage.removeItem('sh');
+            standaloneStorage.removeItem('k8o5_sources'); 
             renderHistory();
             for (let k in SOURCES) SOURCES[k].enabled = true;
             for (let k in BOOK_SOURCES) BOOK_SOURCES[k].enabled = false;
