@@ -1937,10 +1937,24 @@
         }
         const canonicalBang = key => COMMANDS.find(c=>c.aliases.includes(key))?.cmd || key;
         const quotedTerms = q => [...q.matchAll(/"([^"]+)"|“([^”]+)”/g)].map(m=>webTokens(m[1]||m[2]).join(' ')).filter(Boolean);
+        function searchFilters(q) {
+            const outside=String(q).replace(/"[^"]*"|“[^”]*”/g,' ');
+            const domains=[...new Set([...outside.matchAll(/(?:^|\s)site:([a-z0-9.-]+)(?=\s|$)/gi)].map(m=>m[1].toLowerCase().replace(/\.$/,'')))];
+            const fileTypes=[...new Set([...outside.matchAll(/(?:^|\s)filetype:([a-z0-9]{1,12})(?=\s|$)/gi)].map(m=>m[1].toLowerCase()))];
+            return {domains,fileTypes};
+        }
+        const onDomain=(host,domain)=>host===domain||host.endsWith('.'+domain);
+        function conflictsInSearchFilters({domains,fileTypes}) {
+            return fileTypes.length>1||domains.some(a=>domains.some(b=>!onDomain(a,b)&&!onDomain(b,a)));
+        }
         function matchesSearchConstraints(row,q) {
-            const domain=q.match(/(?:^|\s)site:([a-z0-9.-]+)(?=\s|$)/i)?.[1]?.toLowerCase();
-            if(domain){
-                try{const h=new URL(row.url).hostname.toLowerCase();if(h!==domain&&!h.endsWith('.'+domain))return false;}catch{return false;}
+            const {domains,fileTypes}=searchFilters(q);
+            if(domains.length||fileTypes.length){
+                try{
+                    const url=new URL(row.url);
+                    if(!domains.every(d=>onDomain(url.hostname.toLowerCase(),d)))return false;
+                    if(!fileTypes.every(ext=>url.pathname.toLowerCase().endsWith('.'+ext)))return false;
+                }catch{return false;}
             }
             return quotedTerms(q).every(p=>[row.title,row.snippet,row.content,row.url].some(v=>(' '+webTokens(v).join(' ')+' ').includes(' '+p+' ')));
         }
@@ -1955,7 +1969,7 @@
             return strong.length<3;
         }
         const dataSheetIntent = q => /(?:^|[^\p{L}\p{N}])(?:datenbl(?:att|ätter)|data[ -]?sheets?|specification sheets?|fiche(?:s)? technique(?:s)?|scheda tecnica|ficha t[eé]cnica|folha de dados|ficha de dados|specificatieblad|technisch gegevensblad|karta katalogowa|karta techniczna|технический паспорт|техническое описание|ورقة البيانات|المواصفات الفنية)(?=$|[^\p{L}\p{N}])|数据表|資料表|规格书|規格書|データシート|데이터시트/iu.test(q);
-        const explicitFileType = q => /(?:^|\s)filetype:/i.test(q);
+        const explicitFileType = q => searchFilters(q).fileTypes.length>0;
         function namedDocSource(row,q) {
             let url;try{url=new URL(row.url)}catch{return false;}
             const tokens=new Set(webTokens(q));
@@ -2004,10 +2018,14 @@
             const locale=url.pathname.match(/^\/([a-z]{2}(?:[-_][a-z]{2})?)(?:\/|$)/i)?.[1]?.split(/[-_]/)[0]?.toLowerCase();
             const knownLocale=/^(de|en|fr|es|pt|fa|zh|ja|it|uk|ru|ko|nl)$/i.test(locale||'');
             const english=/\b(how|what|official|windows|reference|guide|ownership|power[sS]hell)\b/i.test(q);
-            const wanted=fr?'fr':de?'de':english?'en':'';
+            const shopLanguage=/\b(kaufen|bestellen|preis)\b/i.test(q)?'de':/\b(acheter|prix|commander)\b/i.test(q)?'fr':/\b(comprar|precio|preço)\b/iu.test(q)?(/\bpreço\b/iu.test(q)?'pt':'es'):/\b(acquistare|prezzo)\b/i.test(q)?'it':/\b(buy|price|order)\b/i.test(q)?'en':'';
+            const wanted=shopLanguage||(fr?'fr':de?'de':english?'en':'');
+            const tld=labels.at(-1);
+            const localeHint=knownLocale?locale:({de:'de',fr:'fr',es:'es',pt:'pt',it:'it',uk:'en',us:'en',ru:'ru',jp:'ja',cn:'zh',br:'pt',id:'id'})[tld];
+            const shopLocaleBoost=shopLanguage?(localeHint===shopLanguage?45:localeHint?-32:0):0;
             const namedDomain=labels.slice(-3,-1).some(l=>l.length>=5&&terms.includes(l));
             return (namedDomain?12:0)+(docIntent&&docUrl?12:0)-(docIntent&&shopUrl?13:0)
-                +(wanted&&knownLocale?(locale===wanted?9:-18):0)+dataSheetBoost(url,row,q);
+                +(wanted&&knownLocale?(locale===wanted?9:-18):0)+shopLocaleBoost+dataSheetBoost(url,row,q);
         }
         function rankWebResults(items, q) {
             const query=webTokens(q), terms=[...new Set(query)], phrase=query.join(' '), best=new Map(), images=[];
@@ -2251,8 +2269,10 @@
         }
 
         function evaluateMathSafe(input) {
-            const expr = input.replace(/\s+/g, '').replace(/\^/g, '**');
-            if (!/^[0-9+\-*/%().a-zA-Z,*]+$/.test(expr)) throw new Error('Invalid');
+            if (input.length > 512) throw new Error('Long');
+            if (/\d\s+\d/.test(input)) throw new Error('Invalid');
+            const expr = input.replace(/[\u2212\u2013]/g,'-').replace(/×/g,'*').replace(/÷/g,'/').replace(/(\d),(?=\d)/g,'$1.').replace(/\s+/g, '').replace(/\^/g, '**');
+            if (!/^[0-9+\-*/%().a-zA-Z]+$/.test(expr)) throw new Error('Invalid');
             let pos = 0;
             function peek() { return expr[pos]; }
             function consume() { return expr[pos++]; }
@@ -2266,25 +2286,24 @@
                 return left;
             }
             function parseTerm() {
-                let left = parsePower();
+                let left = parseUnary();
                 while ((peek() === '*' && expr[pos + 1] !== '*') || peek() === '/' || peek() === '%') {
                     const op = consume();
-                    const right = parsePower();
+                    const right = parseUnary();
                     if (op === '*') left *= right;
-                    else if (op === '/') { if (right === 0) throw new Error('Div0'); left /= right; }
-                    else left %= right;
+                    else { if (right === 0) throw new Error('Div0'); left = op === '/' ? left / right : left % right; }
                 }
                 return left;
             }
             function parsePower() {
-                let base = parseUnary();
-                if (expr.slice(pos, pos + 2) === '**') { pos += 2; return Math.pow(base, parsePower()); }
+                const base = parsePrimary();
+                if (expr.slice(pos, pos + 2) === '**') { pos += 2; return Math.pow(base, parseUnary()); }
                 return base;
             }
             function parseUnary() {
                 if (peek() === '-') { consume(); return -parseUnary(); }
                 if (peek() === '+') { consume(); return parseUnary(); }
-                return parsePrimary();
+                return parsePower();
             }
             function parsePrimary() {
                 if (peek() === '(') {
@@ -2293,7 +2312,7 @@
                     if (consume() !== ')') throw new Error('Parens');
                     return val;
                 }
-                const numMatch = expr.slice(pos).match(/^(\d+(\.\d+)?|\.\d+)/);
+                const numMatch = expr.slice(pos).match(/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i);
                 if (numMatch) { pos += numMatch[0].length; return parseFloat(numMatch[0]); }
                 const idMatch = expr.slice(pos).match(/^[a-zA-Z]+/);
                 if (idMatch) {
@@ -2306,14 +2325,15 @@
                         const arg = parseExpr();
                         if (consume() !== ')') throw new Error('Parens');
                         const fns = { sqrt: Math.sqrt, abs: Math.abs, sin: Math.sin, cos: Math.cos, tan: Math.tan, log: Math.log10, ln: Math.log, round: Math.round, floor: Math.floor, ceil: Math.ceil };
-                        if (fns[name]) return fns[name](arg);
+                        if (Object.hasOwn(fns,name)) return fns[name](arg);
                     }
                     throw new Error('Fn');
                 }
                 throw new Error('Tok');
             }
             const result = parseExpr();
-            if (pos !== expr.length || !isFinite(result)) throw new Error('Invalid');
+            if (pos !== expr.length) throw new Error('Invalid');
+            if (!Number.isFinite(result)) throw new Error('Range');
             return Number.isInteger(result) ? result : parseFloat(result.toPrecision(12));
         }
 
@@ -2936,7 +2956,7 @@
                                 <div class="help-row" onclick="insertBang('!d')"><span class="help-cmd">!d [word]</span><span class="help-desc">Dictionary</span></div>
                                 <div class="help-row"><span class="help-cmd">DATASHEET</span><span class="help-desc">Adds a PDF search when needed.</span></div>
                                 <div class="help-row"><span class="help-cmd">"EXACT PHRASE"</span><span class="help-desc">Matches visible result metadata. When no match can be verified, retry without quotes.</span></div>
-                                <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Only results from the specified domain.</span></div>
+                                <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Limit by domain. Add filetype:pdf.</span></div>
                                 <div class="help-row"><span class="help-cmd">LANGUAGE</span><span class="help-desc">Original query first. Optional English fallback for weak results.</span></div>
                                 <div class="help-row"><span class="help-cmd">SOURCES 1/12</span><span class="help-desc">One source had matches out of twelve checked.</span></div>
                             </div>
@@ -3465,31 +3485,15 @@
 
             enterResultsLayout();
 
-            if (cleanQuery.startsWith('=') || (!forceWeb && /^[\d\s+\-*/%^().a-zA-Z]+$/.test(cleanQuery) && /[+\-*/^%]/.test(cleanQuery) && /\d/.test(cleanQuery))) {
-                const expr = cleanQuery.startsWith('=') ? cleanQuery.slice(1) : cleanQuery;
-                try {
-                    const result = evaluateMathSafe(expr);
-                    state.viewMode = 'calc';
-                    state.query = cleanQuery;
-                    state.results = [];
-                    state.bookResults = [];
-                    $('slot-dict').innerHTML = '';
-                    $('slot-wiki').innerHTML = '';
-                    $('results-label').textContent = UI_STRINGS.en.calculator;
-                    $('results-info').textContent = UI_STRINGS.en.local;
-                    $('stat-results').textContent = '1';
-                    $('stat-sources').textContent = 'MATH';
-                    $('stat-time').textContent = '0MS';
-                    $('slot-main').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums">${esc(expr)} = ${result}</div><div class="instant-meta"><button class="header-btn" onclick="copy('${result}')">COPY</button></div></div></div>`;
+            const explicitCalc=cleanQuery.startsWith('=');
+            if (explicitCalc || (!forceWeb && /^[\d\s+\-−×÷*/%^().,a-zA-Z]+$/.test(cleanQuery) && /[+\-−×÷*/^%]/.test(cleanQuery) && /\d/.test(cleanQuery))) {
+                const expr=explicitCalc?cleanQuery.slice(1).trim():cleanQuery;
+                let result,error;
+                try { result=evaluateMathSafe(expr); } catch (e) { error=e; }
+                if (!error||explicitCalc) {
+                    showCalcResult(cleanQuery,expr,result,error);
                     addHistory(cleanQuery);
                     return;
-                } catch (e) {
-                    if (cleanQuery.startsWith('=')) {
-                        $('slot-dict').innerHTML = '';
-                        $('slot-wiki').innerHTML = '';
-                        showCalcResult(expr);
-                        return;
-                    }
                 }
             }
 
@@ -3574,6 +3578,15 @@
                 $('slot-main').innerHTML = `<div class="empty-state"><div class="empty-title">${esc(bangFilterLabel)}</div><div class="empty-text">ENTER A QUERY AFTER ${esc(bangMatch[0].split(' ')[0].toUpperCase())}</div></div>`;
                 $('results-label').textContent = bangFilterLabel;
                 $('results-info').textContent = 'READY';
+                return;
+            }
+
+            if (conflictsInSearchFilters(searchFilters(searchQuery))) {
+                state.query=cleanQuery;state.results=[];state.bookResults=[];
+                $('slot-dict').innerHTML='';$('slot-wiki').innerHTML='';
+                $('results-label').textContent='0 RESULTS';$('results-info').textContent='CONFLICTING FILTERS';
+                $('stat-results').textContent='0';$('stat-sources').textContent='0/0';$('stat-sources').removeAttribute('title');$('stat-time').textContent='0MS';
+                $('slot-main').innerHTML='<div class="empty-state"><div class="empty-title">CONFLICTING FILTERS</div><div class="empty-text">A result must satisfy every site: and filetype: filter. Remove one of the conflicting filters.</div></div>';
                 return;
             }
 
@@ -3676,7 +3689,7 @@
                 setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted));
                 $('stat-time').textContent=elapsed+'MS';
                 $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted));
-                $('results-label').textContent=total+' '+UI_STRINGS.en.results;
+                $('results-label').textContent=total||final?total+' '+(total===1?'RESULT':UI_STRINGS.en.results):'SEARCHING';
                 if(total||final){
                     state.results=sorted;
                     state.bookResults=books;
@@ -3794,7 +3807,7 @@
                 const pieces=[];
                 if(webFailed)pieces.push(webLimited?'TAVILY RATE LIMIT':'TAVILY UNAVAILABLE');
                 else if(docLookupFailed)pieces.push('PDF SEARCH UNAVAILABLE');
-                if(backupHits)pieces.push('PURILI BACKUP: '+backupHits+' MATCHES');
+                if(backupHits)pieces.push('PURILI BACKUP: '+backupHits+(backupHits===1?' MATCH':' MATCHES'));
                 else if(backupAttempted)pieces.push('NO VERIFIED BACKUP MATCH');
                 if(staleUsed)pieces.push('SHOWING EARLIER RESULTS');
                 note.textContent=pieces.join(' // ');
@@ -4474,14 +4487,41 @@
             $('slot-main').innerHTML = Array(4).fill(`<div class="loading-row"><span class="loading-text">FETCHING</span><div class="loading-bar"></div></div>`).join('');
         }
 
-        function showCalcResult(expr) {
-            try {
-                const result = evaluateMathSafe(expr);
-                $('slot-main').innerHTML = `<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums">${esc(expr)} = ${result}</div></div></div>`;
-                $('stat-results').textContent = '1';
-                $('stat-sources').textContent = 'MATH';
-                $('stat-time').textContent = '0MS';
-            } catch { toast('INVALID EXPRESSION'); }
+        function showCalcResult(query,expr,result,error) {
+            state.viewMode='calc'; state.query=query; state.results=[]; state.bookResults=[];
+            $('slot-dict').innerHTML=''; $('slot-wiki').innerHTML='';
+            $('results-label').textContent=UI_STRINGS.en.calculator;
+            $('results-info').textContent=error?'LOCAL // ERROR':UI_STRINGS.en.local;
+            $('stat-results').textContent=error?'0':'1'; $('stat-sources').textContent='MATH';
+            $('stat-sources').removeAttribute('title'); $('stat-time').textContent='0MS';
+            const errorText={Div0:'Cannot divide by zero.',Range:'No finite real result.',Long:'Expression is too long.'}[error?.message]||'Invalid expression. Check the operators and parentheses.';
+            const keys=['7','8','9','/','4','5','6','*','1','2','3','-','0','.',')','+','(','^','DEL','ENTER'];
+            const main=$('slot-main');
+            main.innerHTML='<div class="instant-box"><div class="instant-box-content"><div class="instant-label">CALCULATOR</div><div class="instant-title" style="font-variant-numeric:tabular-nums" role="status"></div><div class="instant-meta"></div></div></div>';
+            main.querySelector('.instant-title').textContent=error?(expr?expr+' · ':'')+errorText:expr+' = '+result;
+            const meta=main.querySelector('.instant-meta');
+            if(!error){
+                const copyBtn=document.createElement('button');copyBtn.className='header-btn';copyBtn.textContent='COPY';
+                copyBtn.onclick=()=>copy(String(result));meta.appendChild(copyBtn);
+            }
+            const pad=document.createElement('div');
+            pad.setAttribute('role','group');pad.setAttribute('aria-label','Calculator keypad');
+            pad.style.cssText='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;width:min(100%,240px);margin-top:8px';
+            let started=false;
+            for(const key of keys){
+                const b=document.createElement('button');b.type='button';b.className='header-btn';b.textContent=key;
+                b.onclick=()=>{
+                    if(key==='ENTER'){search(searchInput.value);return;}
+                    const old=searchInput.value;
+                    const firstNumber=!started&&/^[\d.(]$/.test(key);
+                    if(firstNumber){searchInput.value='='+key;}
+                    else if(key==='DEL'){searchInput.value=old.startsWith('=')?(old.length>1?old.slice(0,-1):'='):'='+old.slice(0,-1);}
+                    else {searchInput.value=(old.startsWith('=')?old:'='+old)+key;}
+                    started=true;searchInput.focus();
+                };
+                pad.appendChild(b);
+            }
+            main.querySelector('.instant-box-content').appendChild(pad);
         }
 
         function addHistory(q) {
