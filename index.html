@@ -1423,7 +1423,7 @@
                     <div class="v-toggle-container" onclick="toggleAutoTranslate()">
                         <div class="v-label">
                             <svg viewBox="0 0 24 24" class="icon-sm" fill="none" stroke="currentColor"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
-                            <span id="txt-auto-translate">AUTO TRANSLATE</span>
+                            <span id="txt-auto-translate">ENGLISH FALLBACK</span>
                         </div>
                         <div class="v-switch" id="translate-switch"></div>
                     </div>
@@ -1935,9 +1935,84 @@
         function webTokens(s) {
             return String(s||'').toLowerCase().normalize('NFKD').replace(/\p{M}/gu,'').match(/[\p{L}\p{N}]+/gu)||[];
         }
+        const canonicalBang = key => COMMANDS.find(c=>c.aliases.includes(key))?.cmd || key;
+        const quotedTerms = q => [...q.matchAll(/"([^"]+)"|“([^”]+)”/g)].map(m=>webTokens(m[1]||m[2]).join(' ')).filter(Boolean);
+        function matchesSearchConstraints(row,q) {
+            const domain=q.match(/(?:^|\s)site:([a-z0-9.-]+)(?=\s|$)/i)?.[1]?.toLowerCase();
+            if(domain){
+                try{const h=new URL(row.url).hostname.toLowerCase();if(h!==domain&&!h.endsWith('.'+domain))return false;}catch{return false;}
+            }
+            return quotedTerms(q).every(p=>[row.title,row.snippet,row.content,row.url].some(v=>(' '+webTokens(v).join(' ')+' ').includes(' '+p+' ')));
+        }
+        const translateFallbackAllowed = q => /\p{L}/u.test(q) && webTokens(q).length>1 && !/["“”]|(?:^|\s)[-\w]+:/.test(q);
+        function fallbackNeeded(rows,q) {
+            const signal=[...new Set(webTokens(q))].filter(t=>t.length>=4);
+            const strong=rows.filter(r=>r.type!=='image'&&matchesSearchConstraints(r,q)).filter(r=>{
+                if(!signal.length)return true;
+                const text=new Set(webTokens(r.title+' '+(r.snippet||'')));
+                return signal.filter(t=>text.has(t)).length>=Math.min(signal.length,Math.max(2,Math.ceil(signal.length*.5)));
+            });
+            return strong.length<3;
+        }
+        const dataSheetIntent = q => /(?:^|[^\p{L}\p{N}])(?:datenbl(?:att|ätter)|data[ -]?sheets?|specification sheets?|fiche(?:s)? technique(?:s)?|scheda tecnica|ficha t[eé]cnica|folha de dados|ficha de dados|specificatieblad|technisch gegevensblad|karta katalogowa|karta techniczna|технический паспорт|техническое описание|ورقة البيانات|المواصفات الفنية)(?=$|[^\p{L}\p{N}])|数据表|資料表|规格书|規格書|データシート|데이터시트/iu.test(q);
+        const explicitFileType = q => /(?:^|\s)filetype:/i.test(q);
+        function namedDocSource(row,q) {
+            let url;try{url=new URL(row.url)}catch{return false;}
+            const tokens=new Set(webTokens(q));
+            return url.hostname.toLowerCase().split('.').slice(-3,-1).some(label=>label.length>=4&&tokens.has(label)&&!/^(docs|catalog|support|shop|download|manual)$/.test(label));
+        }
+        function matchingDataSheet(row,q) {
+            if(row.type==='image'||!matchesSearchConstraints(row,q))return false;
+            let u;try{u=new URL(row.url)}catch{return false;}
+            const pdf=/\.pdf$/i.test(u.pathname);
+            const title=(row.title||'').trim();
+            const sheet=dataSheetIntent(title)
+                ||/\/(datasheets?|datenblaetter|techdata|technical-data)(?:\/|$)/i.test(u.pathname);
+            if(!pdf&&!sheet)return false;
+            if(!pdf&&(/\/((add-to-)?cart|warenkorb)\//i.test(u.pathname)||/\b(kaufen|add to cart|in den warenkorb)\b/i.test(title)))return false;
+            let path=u.pathname;try{path=decodeURIComponent(path)}catch{}
+            const combined=title+' '+u.hostname+' '+path+' '+(row.snippet||'');
+            const fields=new Set(webTokens(combined));
+            const queryTokens=webTokens(q);
+            const identifiers=queryTokens.filter(t=>/^\d{4,}$/.test(t)||(/^[a-z]{2,}[a-z0-9]*\d[a-z0-9]*$/i.test(t)&&!/^\d+x/i.test(t)));
+            const dimensions=queryTokens.filter(t=>/^\d+x\d/i.test(t));
+            const family=[...q.matchAll(/\b[a-z]{2,}(?:-[a-z]{1,6})+\b/gi)].map(m=>webTokens(m[0]).join(''));
+            const terms=[...new Set(queryTokens.filter(t=>t.length>=3&&!/^(datenblatt|datenblatter|datasheet|datasheets|technical|fiche|technique|specification|sheet|sheets|filetype|pdf|data|the|for|and|der|die|das|fur|minimaler|biegeradius)$/.test(t)))];
+            const compact=webTokens(combined).join('');
+            const head=webTokens(title+' '+path).join('');
+            if(identifiers.length&&!identifiers.every(t=>fields.has(t)))return false;
+            if(dimensions.length&&!dimensions.some(t=>fields.has(t)||compact.includes(t))&&!family.some(t=>t.length>=3&&head.includes(t)))return false;
+            return !terms.length||terms.some(t=>fields.has(t))||namedDocSource(row,q)||family.some(t=>head.includes(t));
+        }
+        function needsDataSheetLookup(rows,q) {
+            if(!dataSheetIntent(q)||explicitFileType(q)||q.length>335)return false;
+            const documents=rows.filter(row=>matchingDataSheet(row,q));
+            const productWithModel=/^\s*[\p{L}]{4,}\s+\d{4,}\b/u.test(q);
+            const namedCandidate=rows.some(row=>namedDocSource(row,q));
+            return !documents.length||((namedCandidate||productWithModel)&&!documents.some(row=>namedDocSource(row,q)));
+        }
+        function dataSheetBoost(url,row,q) {
+            if(!dataSheetIntent(q)||!matchingDataSheet(row,q))return 0;
+            return 65+(/\.pdf$/i.test(url.pathname)?16:0)+(namedDocSource(row,q)?34:0);
+        }
+        function genericWebBoost(url,row,q,terms) {
+            const labels=url.hostname.toLowerCase().split('.');
+            const docIntent=/\b(docs?|documentation|reference|datasheets?|datenblatt|dokumentation|manual|fiche technique)\b/i.test(q);
+            const docUrl=/\/docs?\/|\/documentation\/|\/reference\/|\.pdf$/i.test(url.pathname)||labels[0]==='docs';
+            const shopUrl=/\/(products?|produkt|shop|cart|warenkorb)\//i.test(url.pathname)||/\b(kaufen|add to cart|in den warenkorb)\b/i.test(row.title+' '+(row.snippet||''));
+            const fr=/\b(avec|sans|pour|échange|abonnement)\b/i.test(q), de=/\b(der|die|das|für|datenblatt|biegeradius|wieviel)\b/i.test(q);
+            const locale=url.pathname.match(/^\/([a-z]{2}(?:[-_][a-z]{2})?)(?:\/|$)/i)?.[1]?.split(/[-_]/)[0]?.toLowerCase();
+            const knownLocale=/^(de|en|fr|es|pt|fa|zh|ja|it|uk|ru|ko|nl)$/i.test(locale||'');
+            const english=/\b(how|what|official|windows|reference|guide|ownership|power[sS]hell)\b/i.test(q);
+            const wanted=fr?'fr':de?'de':english?'en':'';
+            const namedDomain=labels.slice(-3,-1).some(l=>l.length>=5&&terms.includes(l));
+            return (namedDomain?12:0)+(docIntent&&docUrl?12:0)-(docIntent&&shopUrl?13:0)
+                +(wanted&&knownLocale?(locale===wanted?9:-18):0)+dataSheetBoost(url,row,q);
+        }
         function rankWebResults(items, q) {
             const query=webTokens(q), terms=[...new Set(query)], phrase=query.join(' '), best=new Map(), images=[];
             for(const r of items) {
+                if(!matchesSearchConstraints(r,q))continue;
                 if(r.type==='image'){images.push(r);continue}
                 let u; try{u=new URL(r.url)}catch{continue}
                 if(!/^https?:$/.test(u.protocol))continue;
@@ -1946,11 +2021,11 @@
                 const t=webTokens(r.title), title=new Set(t), snippet=new Set(webTokens(r.snippet)), domain=new Set(webTokens(u.hostname));
                 const score=terms.reduce((n,x)=>n+(title.has(x)?9:snippet.has(x)?3:0)+(domain.has(x)?2:0),0)
                     +(phrase&&t.join(' ')===phrase?45:0)+(phrase&&(' '+t.join(' ')+' ').includes(' '+phrase+' ')?13:0)
-                    +(Number.isInteger(r.webRank)?Math.max(0,8-r.webRank):0);
+                    +(Number.isInteger(r.webRank)?Math.max(0,8-r.webRank):0)+genericWebBoost(u,r,q,terms);
                 const old=best.get(key);
-                if(!old||score>old.score||(score===old.score&&(r.webRank??99)<(old.r.webRank??99)))best.set(key,{score,r});
+                if(!old||(!r.translatedFallback&&old.r.translatedFallback)||(!!r.translatedFallback===!!old.r.translatedFallback&&(score>old.score||(score===old.score&&(r.webRank??99)<(old.r.webRank??99)))))best.set(key,{score,r});
             }
-            return [...best.values()].sort((a,b)=>b.score-a.score||String(a.r.url).localeCompare(String(b.r.url))).map(x=>x.r).concat(images);
+            return [...best.values()].sort((a,b)=>Number(!!a.r.translatedFallback)-Number(!!b.r.translatedFallback)||b.score-a.score||String(a.r.url).localeCompare(String(b.r.url))).map(x=>x.r).concat(images);
         }
         function relaxedWebQuery(q) {
             if(/["“”]|(?:^|\s)[-\w]+:/.test(q))return '';
@@ -2820,11 +2895,16 @@
                                 <div class="help-row" onclick="insertBang('!w')"><span class="help-cmd">!w [query]</span><span class="help-desc">Wikipedia</span></div>
                                 <div class="help-row" onclick="insertBang('!g')"><span class="help-cmd">!g [query]</span><span class="help-desc">GitHub Repos</span></div>
                                 <div class="help-row" onclick="insertBang('!r')"><span class="help-cmd">!r [query]</span><span class="help-desc">Reddit Threads</span></div>
-                                <div class="help-row" onclick="insertBang('!so')"><span class="help-cmd">!so [query]</span><span class="help-desc">StackOverflow</span></div>
+                                <div class="help-row" onclick="insertBang('!so')"><span class="help-cmd">!so / !stack</span><span class="help-desc">Stack Overflow only</span></div>
                                 <div class="help-row" onclick="insertBang('!p')"><span class="help-cmd">!p [query]</span><span class="help-desc">Images / Media</span></div>
                                 <div class="help-row" onclick="insertBang('!b')"><span class="help-cmd">!b [query]</span><span class="help-desc">Books &amp; Papers</span></div>
                                 <div class="help-row" onclick="insertBang('!pg')"><span class="help-cmd">!pg [query]</span><span class="help-desc">Gutenberg Books</span></div>
                                 <div class="help-row" onclick="insertBang('!d')"><span class="help-cmd">!d [word]</span><span class="help-desc">Dictionary</span></div>
+                                <div class="help-row"><span class="help-cmd">DATASHEET</span><span class="help-desc">Try datasheet, Datenblatt or fiche technique. Adds a PDF search when needed, without a country filter.</span></div>
+                                <div class="help-row"><span class="help-cmd">"EXACT PHRASE"</span><span class="help-desc">Matches visible result metadata. When no match can be verified, retry without quotes.</span></div>
+                                <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Only results from the specified domain.</span></div>
+                                <div class="help-row"><span class="help-cmd">LANGUAGE</span><span class="help-desc">Original query first. Optional English fallback for weak results.</span></div>
+                                <div class="help-row"><span class="help-cmd">SOURCES 1/12</span><span class="help-desc">One source had matches out of twelve checked.</span></div>
                             </div>
                         </div>
 
@@ -2847,7 +2927,7 @@
                                 <div class="help-row" onclick="insertBang('!weather')"><span class="help-cmd">!weather [city]</span><span class="help-desc">Live Weather</span></div>
                                 <div class="help-row" onclick="searchFor('100 usd to eur')"><span class="help-cmd">100 usd to eur</span><span class="help-desc">Currency / Units</span></div>
                                 <div class="help-row" onclick="insertBang('=')"><span class="help-cmd">=[math]</span><span class="help-desc">Calculator</span></div>
-                                <div class="help-row"><span class="help-cmd">NO TRACKING</span><span class="help-desc">Client Side</span></div>
+                                <div class="help-row"><span class="help-cmd">NO ACCOUNT</span><span class="help-desc">Third-party sources receive searches</span></div>
                             </div>
                         </div>
                         
@@ -3430,7 +3510,7 @@
 
             const bangMatch = cleanQuery.match(/^!(\w+)\s*(.*)/);
             if (bangMatch) {
-                const bangKey = '!' + bangMatch[1].toLowerCase();
+                const bangKey = canonicalBang('!' + bangMatch[1].toLowerCase());
                 const realQuery = (bangMatch[2] || '').trim();
                 if (bangKey === '!b' || bangKey === '!books') {
                     activeSourceKeys = [];
@@ -3465,7 +3545,14 @@
 
             const useWeb = !bangMatch && directWebEnabled && searchQuery.length<=350;
             const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}|${useWeb?'tavily-direct':''}`;
-            const cachedSearch = searchCache.get(sCacheKey);
+            const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb);
+            const hitSources=new Set();
+            const sourceInfo=(withHits,attempted)=>`${attempted} CHECKED · ${withHits} WITH HITS`;
+            const setSourceStats=(withHits,attempted)=>{
+                $('stat-sources').textContent=`${withHits}/${attempted}`;
+                $('stat-sources').title=sourceInfo(withHits,attempted);
+            };
+            const cachedSearch = searchCache.get(sCacheKey+'|'+Number(state.autoTranslate));
             if (cachedSearch && Date.now() - cachedSearch.ts < 120000) {
                 state.query = cleanQuery;
                 state.results = cachedSearch.results;
@@ -3475,10 +3562,10 @@
                 if (cachedSearch.instant) showInstant(cachedSearch.instant, cachedSearch.instant.type);
                 const total = state.results.length + state.bookResults.length;
                 $('stat-results').textContent = total;
-                $('stat-sources').textContent = activeSourceKeys.length + activeBookKeys.length + Number(useWeb);
+                setSourceStats(cachedSearch.withHits,attemptedSources);
                 $('stat-time').textContent = '0MS';
                 $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
-                $('results-info').textContent = '0MS // CACHED';
+                $('results-info').textContent = '0MS // CACHED // '+sourceInfo(cachedSearch.withHits,attemptedSources)+(cachedSearch.fallback?' // ENGLISH FALLBACK':'')+(cachedSearch.docNote?' // '+cachedSearch.docNote:'');
                 renderResults();
                 addHistory(cleanQuery);
                 return;
@@ -3486,15 +3573,6 @@
 
             showLoading();
             $('results-info').textContent = bangFilterLabel ? bangFilterLabel : '';
-
-            if (state.autoTranslate && !bangMatch && /[^\x00-\x7F]/.test(searchQuery)) {
-                const trans = await translateQuery(searchQuery, 'en', signal);
-                if (mySearchId !== activeSearchId) return;
-                if (trans.text && trans.text.toLowerCase() !== searchQuery.toLowerCase()) {
-                    searchQuery = trans.text;
-                    $('results-info').textContent = `TRANSLATED FROM ${trans.lang.toUpperCase()}`;
-                }
-            }
 
             state.query = cleanQuery;
             state.results = [];
@@ -3530,7 +3608,9 @@
 
             instantPromise.then(inst => {
                 if (mySearchId !== activeSearchId || !inst) return;
+                if(!matchesSearchConstraints(inst,searchQuery))return;
                 resolvedInstant = inst;
+                if(inst.source!=='SYSTEM IDENTITY')hitSources.add(inst.type==='dict'?'dictionary':'wikipedia');
                 showInstant(inst, inst.type);
                 if (inst.qid) {
                     fetchWithTimeout(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${inst.qid}&property=P856&format=json&origin=*`, { signal }, 1500)
@@ -3553,20 +3633,18 @@
 
             const updateStreamingUI = (final = false) => {
                 if (mySearchId !== activeSearchId) return;
-                const total = streamedResults.length + streamedBooks.length;
-                const elapsed = Math.round(performance.now() - start);
-                const totalSources = activeSourceKeys.length + activeBookKeys.length + Number(useWeb);
-                $('stat-results').textContent = total;
-                $('stat-sources').textContent = totalSources;
-                $('stat-time').textContent = elapsed + 'MS';
-                if (!$('results-info').textContent.includes('TRANSLATED')) {
-                    $('results-info').textContent = `${elapsed}MS // ${totalSources} ${UI_STRINGS.en.sources}`;
-                }
-                $('results-label').textContent = `${total} ${UI_STRINGS.en.results}`;
-
-                if (total > 0 || final) {
-                    state.results = bangFilterLabel ? streamedResults : rankWebResults(streamedResults,searchQuery);
-                    state.bookResults = streamedBooks;
+                const sorted=bangFilterLabel?streamedResults.filter(r=>matchesSearchConstraints(r,searchQuery)):rankWebResults(streamedResults,searchQuery);
+                const books=streamedBooks.filter(r=>matchesSearchConstraints(r,searchQuery));
+                const total=sorted.length+books.length;
+                const elapsed=Math.round(performance.now()-start);
+                $('stat-results').textContent=total;
+                setSourceStats(hitSources.size,attemptedSources);
+                $('stat-time').textContent=elapsed+'MS';
+                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources);
+                $('results-label').textContent=total+' '+UI_STRINGS.en.results;
+                if(total||final){
+                    state.results=sorted;
+                    state.bookResults=books;
                     renderResults();
                 }
             };
@@ -3589,6 +3667,7 @@
                     const el = $(`c-${k}`);
                     if (el) el.textContent = r.length;
                     if (r.length > 0) {
+                        if(r.some(row=>matchesSearchConstraints(row,searchQuery)))hitSources.add(k);
                         streamedResults.push(...r);
                         scheduleStreamRender();
                     }
@@ -3604,6 +3683,7 @@
                     const el = $(`bc-${k}`);
                     if (el) el.textContent = r.length;
                     if (r.length > 0) {
+                        if(r.some(row=>matchesSearchConstraints(row,searchQuery)))hitSources.add('book:'+k);
                         streamedBooks.push(...r);
                         scheduleStreamRender();
                     }
@@ -3611,18 +3691,47 @@
                 } catch (e) { return []; }
             });
 
-            let webFailed=false, webLimited=false, retryQuery='';
+            let webFailed=false, webLimited=false, retryQuery='', englishFallback=false, docNote='', docLookupFailed=false;
             const webTask=useWeb?fetchGeneralWeb(searchQuery,signal).then(rows=>{
-                if(mySearchId===activeSearchId&&rows.length){streamedResults.push(...rows);scheduleStreamRender();}
+                if(mySearchId===activeSearchId&&rows.length){if(rows.some(r=>matchesSearchConstraints(r,searchQuery)))hitSources.add('tavily');streamedResults.push(...rows);scheduleStreamRender();}
             }).catch(e=>{webFailed=true;webLimited=e?.status===429;}):Promise.resolve();
             await Promise.allSettled([instantPromise, webTask, ...sourcePromises, ...bookPromises]);
             if(mySearchId!==activeSearchId)return;
+            if(useWeb&&!webFailed&&needsDataSheetLookup(streamedResults,searchQuery)){
+                $('results-info').textContent+=' // LOOKING FOR DATA SHEETS';
+                try {
+                    const docs=(await fetchGeneralWeb(searchQuery+' filetype:pdf',signal)).filter(r=>matchingDataSheet(r,searchQuery));
+                    if(mySearchId!==activeSearchId)return;
+                    if(docs.length){streamedResults.push(...docs);hitSources.add('tavily');docNote='DATA SHEET SEARCH';}
+                    else if(!streamedResults.some(r=>matchingDataSheet(r,searchQuery)))docNote='NO MATCHING DATA SHEET';
+                } catch(e) {
+                    if(mySearchId!==activeSearchId)return;
+                    docLookupFailed=true;
+                    docNote=e?.status===429?'DATA SHEET SEARCH RATE LIMITED':'DATA SHEET SEARCH UNAVAILABLE';
+                }
+            }
+            if(state.autoTranslate&&!bangMatch&&!dataSheetIntent(searchQuery)&&translateFallbackAllowed(searchQuery)&&!resolvedInstant&&fallbackNeeded(streamedResults,searchQuery)&&!streamedBooks.length){
+                const trans=await translateQuery(searchQuery,'en',signal);
+                if(mySearchId!==activeSearchId)return;
+                if(trans.lang!=='en'&&trans.text&&trans.text.toLowerCase()!==searchQuery.toLowerCase()){
+                    const extras=[];
+                    if(useWeb&&!webFailed)extras.push(['tavily',fetchGeneralWeb(trans.text,signal)]);
+                    if(activeSourceKeys.includes('wikipedia'))extras.push(['wikipedia',SOURCES.wikipedia.fetch(trans.text,signal)]);
+                    const results=await Promise.allSettled(extras.map(([,p])=>p));
+                    if(mySearchId!==activeSearchId)return;
+                    for(const [i,result] of results.entries())if(result.status==='fulfilled'&&result.value.length){
+                        hitSources.add(extras[i][0]);
+                        streamedResults.push(...result.value.map(r=>({...r,translatedFallback:true})));
+                        englishFallback=true;
+                    }
+                }
+            }
             if(useWeb&&!webFailed&&!streamedResults.some(r=>r.type!=='image')&&!streamedBooks.length){
                 const alternate=relaxedWebQuery(searchQuery);
                 if(alternate)try{
                     const rows=await fetchGeneralWeb(alternate,signal);
                     if(mySearchId!==activeSearchId)return;
-                    if(rows.length){retryQuery=alternate;streamedResults.push(...rows);}
+                    if(rows.length){retryQuery=alternate;hitSources.add('tavily');streamedResults.push(...rows);}
                 }catch{webFailed=true;}
             }
             clearTimeout(renderBatchTimer);
@@ -3630,10 +3739,15 @@
 
             updateStreamingUI(true);
             if(retryQuery)$('results-info').textContent+=' // BROADER QUERY: '+retryQuery;
+            if(englishFallback)$('results-info').textContent+=' // ENGLISH FALLBACK';
+            if(docNote)$('results-info').textContent+=' // '+docNote;
             if(webFailed)$('results-info').textContent+=webLimited?' // TAVILY RATE LIMIT':' // WEB SOURCE UNAVAILABLE';
-            if(!webFailed&&!retryQuery&&(streamedResults.length||streamedBooks.length||resolvedInstant))searchCache.set(sCacheKey, {
+            if(!webFailed&&!docLookupFailed&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
+                docNote,
+                withHits: hitSources.size,
+                fallback: englishFallback,
                 results: state.results,
-                bookResults: streamedBooks,
+                bookResults: state.bookResults,
                 instant: resolvedInstant,
                 ts: Date.now()
             });
@@ -4181,6 +4295,7 @@
                         <div class="result-body">
                             <div class="result-source">${esc(r.source.toUpperCase())}</div>
                             <div class="result-title">${esc(r.title)}</div>
+                            ${dataSheetIntent(state.query)&&matchingDataSheet(r,state.query)?'<span class="result-meta">DATA SHEET</span>':''}
                             <div class="result-url">${esc(r.url)}</div>
                             <div class="result-snippet">${highlight(esc(safeSnippet), state.query)}</div>
                             ${r.meta ? `<div class="result-meta">
@@ -4283,7 +4398,9 @@
 
             if (state.results.length === 0 && (!state.bookResults || state.bookResults.length === 0) && !$('slot-wiki').innerHTML && !$('slot-dict').innerHTML) {
                 const external = state.query && !state.query.startsWith('!') ? ' <a class="header-btn" target="_blank" rel="noopener noreferrer" href="https://search.brave.com/search?q='+encodeURIComponent(state.query)+'">SEARCH WEB ↗</a>' : '';
-                main.innerHTML = `<div class="empty-state"><div class="empty-title">${s.no_results}</div><div class="empty-text">${s.try_diff}${external}</div></div>`;
+                const exact=quotedTerms(state.query).length>0;
+                main.innerHTML = `<div class="empty-state"><div class="empty-title">${exact?'NO VERIFIED EXACT MATCH':s.no_results}</div><div class="empty-text">${s.try_diff}${external} ${exact?'<button class="header-btn" id="search-without-quotes">SEARCH WITHOUT QUOTES</button>':''}</div></div>`;
+                if(exact)$('search-without-quotes').onclick=()=>searchFor(state.query.replace(/["“”]/g,'').trim());
             }
         }
 
