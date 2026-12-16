@@ -282,14 +282,16 @@
         .shortcut {
             padding: 12px 20px;
             border: var(--border-thin);
+            appearance: none;
+            font-family: inherit;
+            color: var(--white);
+            background: transparent;
             font-size: 11px;
             letter-spacing: 2px;
             cursor: pointer;
-            transition: all 0.1s;
             text-transform: uppercase;
         }
-        #project-open { background:var(--black); color:var(--white); font-family:inherit; }
-        #project-open:is(:hover,:focus-visible), #projects [aria-pressed=true] { color:var(--black); background:var(--white); }
+        #projects [aria-pressed=true] { color:var(--black); background:var(--white); }
         body:has(#projects[open]) { overflow:hidden; }
         #projects { margin:auto; width:min(820px,94vw); max-height:94dvh; color:var(--white); background:var(--black); border:1px solid var(--white); }
         #projects::backdrop { background:#000b; }
@@ -304,7 +306,7 @@
         #project-list a:hover { background:var(--white); color:var(--black); }
         #project-list a:hover small { color:inherit; }
         #projects :focus-visible { outline:2px solid currentColor; outline-offset:-2px; }
-        .shortcut:hover { border-color: var(--white); background: var(--white); color: var(--black); }
+        .shortcut:is(:hover,:focus-visible) { border-color: var(--white); background: var(--white); color: var(--black); }
 
         .stats-bar {
             display: none;
@@ -1391,7 +1393,8 @@
                     <div class="bangs-grid" style="margin-bottom:15px;padding-bottom:15px;border-bottom:var(--border-thin)">
                         <span class="bang" onclick="searchFor('!n')">!N NEWS</span>
                         <span class="bang" onclick="searchFor('!hn')">!HN</span>
-                        <span class="bang" onclick="insertBang('!w')">!W WIKI</span>
+                        <span class="bang" onclick="insertBang('!w')">!W WEB</span>
+                        <span class="bang" onclick="insertBang('!wiki')">!WIKI</span>
                         <span class="bang" onclick="insertBang('!g')">!G GITHUB</span>
                         <span class="bang" onclick="insertBang('!p')">!P IMAGES</span>
                         <span class="bang" onclick="insertBang('!r')">!R REDDIT</span>
@@ -1573,7 +1576,8 @@
         const COMMANDS = [
             { cmd: '!n', aliases: ['!news'], cat: 'SEARCH', desc: 'GLOBAL NEWS', immediate: true },
             { cmd: '!hn', aliases: ['!hackernews'], cat: 'SEARCH', desc: 'HACKER NEWS (NEWEST)', immediate: true },
-            { cmd: '!w', aliases: ['!wiki'], cat: 'SEARCH', desc: 'WIKIPEDIA', immediate: false },
+            { cmd: '!w', aliases: ['!web'], cat: 'SEARCH', desc: 'WEBSITES ONLY', immediate: false },
+            { cmd: '!wiki', aliases: [], cat: 'SEARCH', desc: 'WIKIPEDIA', immediate: false },
             { cmd: '!g', aliases: ['!github'], cat: 'SEARCH', desc: 'GITHUB REPOS', immediate: false },
             { cmd: '!r', aliases: ['!reddit'], cat: 'SEARCH', desc: 'REDDIT THREADS', immediate: false },
             { cmd: '!so', aliases: ['!stack'], cat: 'SEARCH', desc: 'STACKOVERFLOW', immediate: false },
@@ -1829,7 +1833,7 @@
                     return [...r2, ...r1].slice(0, 8);
                 }
             },
-            wikipedia: { name: 'WIKIPEDIA', enabled: true, bang: '!w', count: 0,
+            wikipedia: { name: 'WIKIPEDIA', enabled: true, bang: '!wiki', count: 0,
                 fetch: async (q, signal) => {
                     const r = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&format=json&origin=*&srlimit=6`, { signal }, 2000);
                     const d = await r.json();
@@ -2164,6 +2168,11 @@
                 if (/^https?:$/.test(u.protocol) && !u.username && !u.password) return u;
             } catch {}
             return null;
+        }
+        function websiteResult(row) {
+            const url=webUrl(row.url);
+            return !!url && !row.type &&
+                !/\.(?:pdf|docx?|pptx?|xlsx?|csv|rtf|epub|jpe?g|png|gif|webp|svg|ico|avif|mp[34]|mov|webm|wav|ogg|m4[av]|zip|rar|7z|gz|exe|dmg|apk|xml|json|rss|txt)\/?$/i.test(url.pathname);
         }
         function matchesDestination(target,u) {
             if (!target || !u || u.port || target.action) return false;
@@ -3255,7 +3264,8 @@
                             <div class="help-list">
                                 <div class="help-row" onclick="searchFor('!n')"><span class="help-cmd">!n [query]</span><span class="help-desc">Global News</span></div>
                                 <div class="help-row" onclick="searchFor('!hn')"><span class="help-cmd">!hn [query]</span><span class="help-desc">Hacker News (Newest)</span></div>
-                                <div class="help-row" onclick="insertBang('!w')"><span class="help-cmd">!w [query]</span><span class="help-desc">Wikipedia</span></div>
+                                <div class="help-row" onclick="insertBang('!w')"><span class="help-cmd">!w [query]</span><span class="help-desc">Websites only</span></div>
+                                <div class="help-row" onclick="insertBang('!wiki')"><span class="help-cmd">!wiki [query]</span><span class="help-desc">Wikipedia</span></div>
                                 <div class="help-row" onclick="insertBang('!g')"><span class="help-cmd">!g [query]</span><span class="help-desc">GitHub Repos</span></div>
                                 <div class="help-row" onclick="insertBang('!r')"><span class="help-cmd">!r [query]</span><span class="help-desc">Reddit Threads</span></div>
                                 <div class="help-row" onclick="insertBang('!so')"><span class="help-cmd">!so / !stack</span><span class="help-desc">Stack Overflow only</span></div>
@@ -3859,10 +3869,16 @@
             let bangFilterLabel = null;
 
             const bangMatch = cleanQuery.match(/^!(\w+)\s*(.*)/);
+            const bangKey = bangMatch ? canonicalBang('!' + bangMatch[1].toLowerCase()) : null;
+            const websitesOnly = bangKey==='!w';
             if (bangMatch) {
-                const bangKey = canonicalBang('!' + bangMatch[1].toLowerCase());
                 const realQuery = (bangMatch[2] || '').trim();
-                if (bangKey === '!b' || bangKey === '!books') {
+                if (websitesOnly) {
+                    activeSourceKeys=[];
+                    activeBookKeys=[];
+                    bangFilterLabel='WEBSITES';
+                    searchQuery=realQuery;
+                } else if (bangKey === '!b' || bangKey === '!books') {
                     activeSourceKeys = [];
                     activeBookKeys = Object.keys(BOOK_SOURCES);
                     bangFilterLabel = 'BOOKS & PAPERS';
@@ -3884,7 +3900,8 @@
                 }
             }
 
-            if (!searchQuery && bangFilterLabel) {
+            const webBlocked=websitesOnly && searchQuery && (!directWebEnabled || searchQuery.length>350);
+            if ((!searchQuery && bangFilterLabel) || webBlocked) {
                 state.query=cleanQuery;
                 state.results=[];
                 state.bookResults=[];
@@ -3896,7 +3913,12 @@
                 $('slot-wiki').innerHTML = '';
                 $('slot-main').innerHTML = `<div class="empty-state"><div class="empty-title">${esc(bangFilterLabel)}</div><div class="empty-text">ENTER A QUERY AFTER ${esc(bangMatch[0].split(' ')[0].toUpperCase())}</div></div>`;
                 $('results-label').textContent = bangFilterLabel;
-                $('results-info').textContent = 'READY';
+                $('results-info').textContent = webBlocked ? 'NOT SEARCHED' : 'READY';
+                if (webBlocked) {
+                    $('slot-main').querySelector('.empty-text').textContent=directWebEnabled
+                        ? 'SHORTEN YOUR WEB QUERY TO 350 CHARACTERS'
+                        : 'ENABLE GENERAL WEB IN SETTINGS TO SEARCH WEBSITES';
+                }
                 return;
             }
 
@@ -3909,10 +3931,11 @@
                 return;
             }
 
-            const useWeb = !bangMatch && directWebEnabled && searchQuery.length<=350;
-            const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}|${useWeb?'tavily-direct':''}`;
+            const useWeb = (!bangMatch || websitesOnly) && directWebEnabled && searchQuery.length<=350;
+            const sCacheKey = JSON.stringify([bangKey,searchQuery,activeSourceKeys,activeBookKeys,useWeb]);
             const target=useWeb ? navigationTarget(searchQuery) : null;
-            const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb)+Number(!!target);
+            const parallelWeb=websitesOnly || !!target;
+            const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb)+Number(parallelWeb);
             let backupAttempted=false,backupHits=0,staleUsed=false;
             const hitSources=new Set();
             const sourceInfo=(withHits,attempted)=>`${attempted} CHECKED · ${withHits} WITH HITS`;
@@ -4028,14 +4051,14 @@
 
             const updateStreamingUI = (final = false) => {
                 if (mySearchId !== activeSearchId) return;
-                const sorted=bangFilterLabel?streamedResults.filter(r=>matchesSearchConstraints(r,searchQuery)):rankWebResults(streamedResults,searchQuery);
+                const sorted=bangFilterLabel && !websitesOnly ? streamedResults.filter(r=>matchesSearchConstraints(r,searchQuery)) : rankWebResults(streamedResults,searchQuery);
                 const books=streamedBooks.filter(r=>matchesSearchConstraints(r,searchQuery));
                 const total=sorted.length+books.length;
                 const elapsed=Math.round(performance.now()-start);
                 $('stat-results').textContent=total;
-                setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted && !target));
+                setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted && !parallelWeb));
                 $('stat-time').textContent=elapsed+'MS';
-                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted && !target));
+                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted && !parallelWeb));
                 $('results-label').textContent=total||final?total+' '+(total===1?'RESULT':UI_STRINGS.en.results):'SEARCHING';
                 if(total||final){
                     state.results=sorted;
@@ -4087,13 +4110,15 @@
             });
 
             let webFailed=false, webLimited=false, retryQuery='', englishFallback=false, docNote='', docLookupFailed=false;
+            const webRows=rows=>websitesOnly ? rows.filter(websiteResult) : rows;
             const webTask=useWeb?fetchGeneralWeb(searchQuery,signal).then(rows=>{
+                rows=webRows(rows);
                 if(mySearchId===activeSearchId&&rows.length){if(rows.some(r=>matchesSearchConstraints(r,searchQuery)))hitSources.add('tavily');streamedResults.push(...rows);scheduleStreamRender();}
             }).catch(e=>{webFailed=true;webLimited=e?.status===429;}):Promise.resolve();
             async function querySecondSource() {
                 backupAttempted=true;
                 try {
-                    const hits=await fetchBackupWeb(searchQuery,signal);
+                    const hits=webRows(await fetchBackupWeb(searchQuery,signal));
                     if(mySearchId!==activeSearchId)return;
                     backupHits=hits.length;
                     if(backupHits){
@@ -4103,7 +4128,7 @@
                     }
                 } catch { /* Other providers can still return results. */ }
             }
-            await Promise.allSettled([instantPromise, siteTask, webTask, target && querySecondSource(), ...sourcePromises, ...bookPromises]);
+            await Promise.allSettled([instantPromise, siteTask, webTask, parallelWeb && querySecondSource(), ...sourcePromises, ...bookPromises]);
             if(mySearchId!==activeSearchId)return;
             // Only supplement an uncertain spelling when independent results
             // agree. Preserve the submitted query and show the correction.
@@ -4120,7 +4145,7 @@
                     }
                 }
             }
-            if(useWeb&&!webFailed&&needsDataSheetLookup(streamedResults,searchQuery)){
+            if(useWeb&&!websitesOnly&&!webFailed&&needsDataSheetLookup(streamedResults,searchQuery)){
                 $('results-info').textContent+=' // LOOKING FOR DATA SHEETS';
                 try {
                     const docs=(await fetchGeneralWeb(searchQuery+' filetype:pdf',signal)).filter(r=>matchingDataSheet(r,searchQuery));
@@ -4152,7 +4177,7 @@
             if(useWeb&&!webFailed&&!streamedResults.some(r=>r.type!=='image')&&!streamedBooks.length){
                 const alternate=relaxedWebQuery(searchQuery);
                 if(alternate)try{
-                    const rows=await fetchGeneralWeb(alternate,signal);
+                    const rows=webRows(await fetchGeneralWeb(alternate,signal));
                     if(mySearchId!==activeSearchId)return;
                     if(rows.length){retryQuery=alternate;hitSources.add('tavily');streamedResults.push(...rows);}
                 }catch{webFailed=true;}
@@ -4172,7 +4197,7 @@
             clearTimeout(renderBatchTimer);
             if (mySearchId !== activeSearchId) return;
             updateStreamingUI(true);
-            if((webFailed && !state.results.some(r=>r.destination))||docLookupFailed||(backupAttempted&&!target)){
+            if((webFailed && !state.results.some(r=>r.destination))||docLookupFailed||(backupAttempted&&!parallelWeb)){
                 const note=document.createElement('div');
                 note.className='section-header-bar';
                 note.setAttribute('role','status');
@@ -4193,7 +4218,7 @@
             if(englishFallback)$('results-info').textContent+=' // ENGLISH FALLBACK';
             if(docNote)$('results-info').textContent+=' // '+docNote;
             if(webFailed)$('results-info').textContent+=webLimited?' // TAVILY RATE LIMIT':' // WEB SOURCE UNAVAILABLE';
-            if(!webFailed&&!docLookupFailed&&(!backupAttempted||target)&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
+            if(!webFailed&&!docLookupFailed&&(!backupAttempted||parallelWeb)&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
                 docNote,sourceCounts,
                 withHits: hitSources.size,
                 fallback: englishFallback,

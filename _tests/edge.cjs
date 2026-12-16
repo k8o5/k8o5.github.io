@@ -6,10 +6,10 @@ const section=(start,end)=>{
     assert.ok(i>=0 && j>i);
     return html.slice(i,j);
 };
-const {rankWebResults:rank,spellingSuggestion:suggest,conflictsInSearchFilters:conflicts,searchFilters:parse,highlight,repositoryWebsite,navigationTarget}=vm.runInNewContext([
+const {rankWebResults:rank,spellingSuggestion:suggest,conflictsInSearchFilters:conflicts,searchFilters:parse,highlight,repositoryWebsite,navigationTarget,websiteResult}=vm.runInNewContext([
     section('function webTokens(','let tavilyRetryAfter'),
     section('function esc(s)','function fmt(n)'),
-    '({rankWebResults,spellingSuggestion,conflictsInSearchFilters,searchFilters,highlight,repositoryWebsite,navigationTarget})'
+    '({rankWebResults,spellingSuggestion,conflictsInSearchFilters,searchFilters,highlight,repositoryWebsite,navigationTarget,websiteResult})'
 ].join('\n'),{URL});
 let checks=0;
 function eq(actual,expected){assert.equal(actual,expected);checks++}
@@ -64,4 +64,7 @@ top('quartz editor',[link,row('news.example/editor','Quartz Editor')],repo.homep
 top('quartz download',[row('quartz.org/download'),{url:'http://quartz.org/download',title:'Quartz Download'}],'https://quartz.org/download');
 top('qaurtz',[...typo,row('quartz.org/','Quartz')],'https://quartz.org/');
 top('quartz ai',[row('ai.quartz.org/','Home','wikidata'),row('quartz.ai/'),row('www.quartz.ai/')],'https://quartz.ai/');
+for (const path of ['manual.PDF?version=3','image.png#top','file.zip','data.json','movie.mp4']) eq(websiteResult(row('example.org/'+path)),false);
+for (const path of ['','docs/index.html','search?q=manual.pdf']) eq(websiteResult(row('example.org/'+path)),true);
+eq(websiteResult({url:'javascript:void(0)'}),false);
 console.log(checks+' edge checks passed');
