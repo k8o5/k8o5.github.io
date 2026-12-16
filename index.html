@@ -1830,9 +1830,9 @@
                         snippet: truncateText(stripHtml(i.snippet), 220), meta: { words: i.wordcount }, source: 'wiki'
                     }));
                 },
-                instant: async (q, signal) => {
+                instant: async (q, signal, priority=false) => {
                     try {
-                        const p = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=1&prop=extracts|pageprops|info&inprop=url&exintro=1&explaintext=1&format=json&origin=*`, { signal }, 2000);
+                        const p = await fetchWithTimeout(`https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(q)}&gsrlimit=1&prop=extracts|pageprops|info&inprop=url&exintro=1&explaintext=1&format=json&origin=*`, { signal,priority:priority?'high':'auto' }, priority?5000:2000);
                         const pd = await p.json();
                         const pages = pd?.query?.pages;
                         if (!pages) return null;
@@ -1856,7 +1856,7 @@
                         ? `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15`
                         : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=14`;
                     const stories=async endpoint=>{
-                        const r=await fetchWithTimeout(endpoint,{signal},2000);
+                        const r=await fetchWithTimeout(endpoint,{signal,priority:target?'high':'auto'},target?6500:2000);
                         return (await r.json()).hits || [];
                     };
                     let hits=[];
@@ -3800,7 +3800,7 @@
             let resolvedInstant = null;
             let instantPromise = Promise.resolve(null);
             const lookupSite=target && activeSourceKeys.includes('wikipedia');
-            const entity=lookupSite ? SOURCES.wikipedia.instant(searchQuery,signal) : null;
+            const entity=lookupSite ? SOURCES.wikipedia.instant(searchQuery,signal,true) : null;
             if (cleanQuery.toLowerCase() === 'k8o5') {
                 instantPromise = Promise.resolve({
                     title: 'k8o5 (Universal Search Terminal)',
@@ -3835,7 +3835,7 @@
             const siteTask=(entity || instantPromise).then(async inst=>{
                 if (mySearchId!==activeSearchId || !inst?.qid || !matchesSearchConstraints(inst,searchQuery)) return;
                 const url='https://www.wikidata.org/w/api.php?action=wbgetclaims&property=P856&format=json&origin=*&entity='+encodeURIComponent(inst.qid);
-                const response=await fetchWithTimeout(url,{signal},2500);
+                const response=await fetchWithTimeout(url,{signal,priority:target?'high':'auto'},target?5000:2500);
                 if (!response.ok) return;
                 const claims=websiteClaims(await response.json(),target);
                 if (mySearchId!==activeSearchId || !claims.length) return;
