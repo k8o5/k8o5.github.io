@@ -2082,6 +2082,8 @@
             const name=q.trim().toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').replace(/\/$/,'')
                 .replace(/\s+(official(?: website| site)?|website|homepage|offizielle (?:web)?seite)$/,'');
             if (/^(?:[a-z0-9-]+\.)+[a-z]{2,24}$/.test(name)) return {host:name};
+            const docs=name.match(/^([a-z][a-z0-9-]{1,62})\s+(?:docs?|documentation|dokumentation)$/);
+            if (docs && !/\d$/.test(docs[1])) return {key:docs[1].replace(/-/g,''),docs:true};
             if (!/^[\p{L}\d][\p{L}\d-]*(?:\s+[\p{L}\d][\p{L}\d-]*)?$/u.test(name)) return null;
             if (/\s(?:docs?|documentation|dokumentation|download|login|news|preise?|prices?|pricing|manual|support|tutorial|guide|review|alternatives?|datenblatt|datasheet)$/.test(name)) return null;
             const key=webTokens(name).join('');
@@ -2098,7 +2100,10 @@
             if (!target || !u || u.port) return false;
             const host=u.hostname.replace(/^www\./,'');
             if (target.host) return host===target.host;
-            const label=host.match(/^([a-z0-9-]+)\.(?:[a-z]{2,24}|(?:co|com|org|net|ac|gov)\.[a-z]{2})$/)?.[1];
+            const base=target.docs ? host.replace(/^(?:docs?|documentation)\./,'') : host;
+            if (target.docs && base===host) return false;
+            let label=base.match(/^([a-z0-9-]+)\.(?:[a-z]{2,24}|(?:co|com|org|net|ac|gov)\.[a-z]{2})$/)?.[1];
+            if (target.docs) label=label?.replace(/-lang$/,'');
             return label?.replace(/-/g,'')===target.key;
         }
         function websiteClaims(data,target) {
@@ -2133,6 +2138,7 @@
                 let score=coverage+terms.reduce((n,x)=>n+(title.has(x)?9:snippet.has(x)?3:0)+(domain.has(x)?2:0),0)
                     +(phrase&&t.join(' ')===phrase?45:0)+(phrase&&(' '+t.join(' ')+' ').includes(' '+phrase+' ')?13:0)
                     +(Number.isInteger(r.webRank)?Math.max(0,8-r.webRank):0)+genericWebBoost(u,r,q,terms);
+                if (target?.docs && matchesDestination({key:target.key},u) && /^\/(?:docs?|documentation)\/?$/.test(u.pathname)) score+=95;
                 if (matchesDestination(target,u) && !r.translatedFallback) {
                     const site=sites.get(host)||{sources:new Set(),paths:new Set(),origin:u.origin};
                     if (u.protocol==='https:' && (!site.home || u.pathname==='/')) site.origin=u.origin;
@@ -2158,9 +2164,19 @@
                 }
                 if (!site.home) continue;
                 const hit=best.get(host+'/');
-                hit.priority=1+Number(site.sources.has('wikidata'))*5+Math.min(3,site.sources.size-1);
+                // Multiple distinct paths provide stronger evidence than
+                // duplicate mentions of a bare domain or a parking page.
+                const description=(hit.r.snippet||'').trim().toLowerCase();
+                const parked=description===host+' domain name' ||
+                    /\b(?:domain (?:name )?(?:is |may be )?for sale|buy this domain|parked domain|domain kaufen)\b/i.test(hit.r.title+' '+description);
+                if (parked && !target.host && site.sources.size===1 && !site.sources.has('wikidata')) {
+                    hit.score-=100;
+                    continue;
+                }
+                hit.priority=1+Number(site.sources.has('wikidata'))*5+Math.min(3,site.sources.size-1)
+                    +Math.min(3,site.paths.size-1)*0.25;
                 hit.score+=Math.min(4,site.paths.size)*5;
-                hit.r={...hit.r,url:site.origin+'/',destination:true,providers:[...site.sources].sort()};
+                hit.r={...hit.r,url:site.origin+'/',destination:target.docs?'DOCUMENTATION':'HOMEPAGE',providers:[...site.sources].sort()};
             }
             const sorted=[...best.values()].sort((a,b)=> (b.priority||0)-(a.priority||0)
                 ||Number(!!a.r.translatedFallback)-Number(!!b.r.translatedFallback)||b.score-a.score
@@ -4534,7 +4550,7 @@
                     el.innerHTML = `
                         <div class="result-index">${String(i + 1).padStart(2, '0')}</div>
                         <div class="result-body">
-                            <div class="result-source">${r.destination ? 'HOMEPAGE // '+esc(r.providers.join(' + ').toUpperCase()) : esc(r.source.toUpperCase())}</div>
+                            <div class="result-source">${r.destination ? esc(r.destination)+' // '+esc(r.providers.join(' + ').toUpperCase()) : esc(r.source.toUpperCase())}</div>
                             <a class="result-title" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>
                             ${dataSheetIntent(state.query)&&matchingDataSheet(r,state.query)?'<span class="result-meta">DATA SHEET</span>':''}
                             <a class="result-url" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>

@@ -54,4 +54,17 @@ assert.equal(rank([wrong,{...right,source:'tavily'},{...right,source:'hackernews
 assert.equal(rank([{...right,url:right.url+'docs'}],'example')[0].url,right.url);
 assert.equal(rank([{...right,url:right.url+'docs'}],'example docs')[0].url,right.url+'docs');
 assert.equal(rank([],'example').length,0);
+const oldApi={url:'https://docs.example.org/api/2.5/guide',title:'Example API 2.5',source:'tavily'};
+const unrelated={url:'https://docs.other.net/123',title:'Example docs',source:'hackernews'};
+for (const query of ['example docs','example documentation','example dokumentation']) {
+    assert.equal(rank([unrelated,oldApi],query)[0].url,'https://docs.example.org/');
+}
+assert.equal(rank([oldApi,unrelated],'example api 2.5')[0].url,oldApi.url);
+assert.equal(rank([oldApi],'example 2.5 docs').length,1);
+const parking={...wrong,snippet:'Example.net Domain Name'};
+const weakHome={...right,title:'Home',source:'hackernews'};
+const deep={...weakHome,url:right.url+'tools'};
+assert.equal(rank([parking,weakHome],'example')[0].url,right.url);
+assert.equal(rank([wrong,weakHome,deep],'example')[0].url,right.url);
+assert.equal(rank([parking,weakHome,deep],'example.net')[0].url,wrong.url);
 console.log(rows.length,'projects, search checks passed');
