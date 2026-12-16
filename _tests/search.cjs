@@ -10,10 +10,10 @@ function section(start,end) {
     assert.ok(i>=0 && j>i);
     return script.slice(i,j);
 }
-const {rankWebResults:rank,projectList,projectMatches:find}=vm.runInNewContext(
+const {rankWebResults:rank,projectList,projectMatches:find,navigationTarget,websiteClaims}=vm.runInNewContext(
     section('function webTokens','let tavilyRetryAfter')+
     section('function projectList','function setupProjects')+
-    '({rankWebResults,projectList,projectMatches})',{URL});
+    '({rankWebResults,projectList,projectMatches,navigationTarget,websiteClaims})',{URL});
 
 const files=fs.readdirSync('.',{recursive:true}).map(p=>p.replaceAll('\\','/'));
 const rows=projectList(files);
@@ -36,5 +36,22 @@ assert.equal(rank([a,b,c],'site:example.org filetype:pdf solar')[0],a);
 assert.equal(rank([a,b,c],'site:example.org site:other.org').length,0);
 assert.equal(rank([a,{...a,url:'https://www.example.org/a.pdf?a=2&utm_source=x&b=1#top'}],'solar').length,1);
 assert.equal(rank([{...a,url:'javascript:void(0)'}],'solar').length,0);
+for(const host of ['example.org','www.example.ai','example.co.uk']){
+    const home={title:'Home',url:'https://'+host+'/'};
+    const noise={title:'Example',url:'https://example.org.fake.com/',webRank:0};
+    assert.equal(rank([noise,home],'example')[0].url,home.url);
+}
+const claim=(value,rank='normal')=>({rank,mainsnak:{datavalue:{value}}});
+const data={claims:{P856:[claim('https://elsewhere.org/'),claim('javascript:void(0)'),
+    claim('https://example.info/','deprecated'),claim('https://example.org/')]}};
+const claims=websiteClaims(data,navigationTarget('example'));
+assert.equal(claims.length,2);
+assert.equal(claims[0].hostname,'example.org');
+const wrong={url:'https://example.net/',title:'Example',source:'purili',webRank:0};
+const right={url:'https://example.org/',title:'Home',source:'wikidata'};
+assert.equal(rank([wrong,right],'example')[0].url,right.url);
+assert.equal(rank([wrong,{...right,source:'tavily'},{...right,source:'hackernews',url:right.url+'about'}],'example')[0].url,right.url);
+assert.equal(rank([{...right,url:right.url+'docs'}],'example')[0].url,right.url);
+assert.equal(rank([{...right,url:right.url+'docs'}],'example docs')[0].url,right.url+'docs');
+assert.equal(rank([],'example').length,0);
 console.log(rows.length,'projects, search checks passed');
-

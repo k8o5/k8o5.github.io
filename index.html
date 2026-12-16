@@ -495,6 +495,7 @@
             gap: 10px;
             flex-wrap: wrap;
         }
+        .results-container:has(.destination) #slot-main { order:-1; }
         .results-container { display: flex; flex-direction: column; width: 100%; }
         
         .section-header-bar {
@@ -748,6 +749,9 @@
         .result-source { font-size: 9px; text-transform: uppercase; letter-spacing: 2px; color: var(--gray); margin-bottom: 8px; }
         .result-title { font-size: 16px; font-weight: 600; letter-spacing: -0.5px; margin-bottom: 8px; line-height: 1.4; cursor: pointer; overflow-wrap: break-word; word-break: break-word; }
         .result-title:hover { text-decoration: underline; text-underline-offset: 3px; }
+        .result-body a.result-title, .result-body a.result-url { display:block; }
+        .result-body a:focus-visible { outline:2px solid var(--highlight); outline-offset:3px; }
+        .destination .result-source { color:var(--highlight); }
         .result-url { font-size: 11px; color: var(--gray); margin-bottom: 10px; word-break: break-all; overflow-wrap: break-word; }
         .result-snippet { font-size: 12px; line-height: 1.7; color: var(--gray); overflow-wrap: break-word; word-break: break-word; }
         .result-snippet mark { background: var(--white); color: var(--black); padding: 0 2px; }
@@ -1850,7 +1854,7 @@
                 fetch: async (q, signal) => {
                     const url = !q.trim()
                         ? `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15`
-                        : `https://hn.algolia.com/api/v1/search_by_date?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=10`;
+                        : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=14`;
                     const r = await fetchWithTimeout(url, { signal }, 2000);
                     const d = await r.json();
                     return (d.hits || []).filter(h => h.title).map(h => ({
@@ -1981,18 +1985,19 @@
             const outside=String(q).replace(/"[^"]*"|“[^”]*”/g,' ');
             const domains=[...new Set([...outside.matchAll(/(?:^|\s)site:([a-z0-9.-]+)(?=\s|$)/gi)].map(m=>m[1].toLowerCase().replace(/\.$/,'')))];
             const fileTypes=[...new Set([...outside.matchAll(/(?:^|\s)filetype:([a-z0-9]{1,12})(?=\s|$)/gi)].map(m=>m[1].toLowerCase()))];
-            return {domains,fileTypes};
+            const blocked=[...outside.matchAll(/(?:^|\s)-site:([a-z0-9.-]+)(?=\s|$)/gi)].map(m=>m[1].toLowerCase().replace(/\.$/,''));
+            return {domains,fileTypes,blocked};
         }
         const onDomain=(host,domain)=>host===domain||host.endsWith('.'+domain);
-        function conflictsInSearchFilters({domains,fileTypes}) {
-            return fileTypes.length>1||domains.some(a=>domains.some(b=>!onDomain(a,b)&&!onDomain(b,a)));
+        function conflictsInSearchFilters({domains,fileTypes,blocked}) {
+            return fileTypes.length>1||domains.some(d=>blocked.some(b=>onDomain(d,b)))||domains.some(a=>domains.some(b=>!onDomain(a,b)&&!onDomain(b,a)));
         }
         function matchesSearchConstraints(row,q) {
-            const {domains,fileTypes}=searchFilters(q);
-            if(domains.length||fileTypes.length){
+            const {domains,fileTypes,blocked}=searchFilters(q);
+            if(domains.length||fileTypes.length||blocked.length){
                 try{
                     const url=new URL(row.url);
-                    if(!domains.every(d=>onDomain(url.hostname.toLowerCase(),d)))return false;
+                    if(blocked.some(d=>onDomain(url.hostname,d))||!domains.every(d=>onDomain(url.hostname,d)))return false;
                     if(!fileTypes.every(ext=>url.pathname.toLowerCase().endsWith('.'+ext)))return false;
                 }catch{return false;}
             }
@@ -2071,27 +2076,107 @@
             return (namedDomain?12:0)+(docIntent&&docUrl?12:0)-(docIntent&&shopUrl?13:0)
                 +(wanted&&knownLocale?(locale===wanted?9:-18):0)+shopLocaleBoost+dataSheetBoost(url,row,q);
         }
+        // Match names only against destinations observed in search results.
+        // Never guess a suffix or send requests to candidate websites.
+        function navigationTarget(q) {
+            const name=q.trim().toLowerCase().replace(/^https?:\/\//,'').replace(/^www\./,'').replace(/\/$/,'')
+                .replace(/\s+(official(?: website| site)?|website|homepage|offizielle (?:web)?seite)$/,'');
+            if (/^(?:[a-z0-9-]+\.)+[a-z]{2,24}$/.test(name)) return {host:name};
+            if (!/^[\p{L}\d][\p{L}\d-]*(?:\s+[\p{L}\d][\p{L}\d-]*)?$/u.test(name)) return null;
+            if (/\s(?:docs?|documentation|dokumentation|download|login|news|preise?|prices?|pricing|manual|support|tutorial|guide|review|alternatives?|datenblatt|datasheet)$/.test(name)) return null;
+            const key=webTokens(name).join('');
+            return key.length>=3 && key.length<=63 && /\p{L}/u.test(key) ? {key} : null;
+        }
+        function webUrl(value) {
+            try {
+                const u=new URL(value);
+                if (/^https?:$/.test(u.protocol) && !u.username && !u.password) return u;
+            } catch {}
+            return null;
+        }
+        function matchesDestination(target,u) {
+            if (!target || !u || u.port) return false;
+            const host=u.hostname.replace(/^www\./,'');
+            if (target.host) return host===target.host;
+            const label=host.match(/^([a-z0-9-]+)\.(?:[a-z]{2,24}|(?:co|com|org|net|ac|gov)\.[a-z]{2})$/)?.[1];
+            return label?.replace(/-/g,'')===target.key;
+        }
+        function websiteClaims(data,target) {
+            return (data?.claims?.P856||[]).filter(c=>c.rank!=='deprecated')
+                .map(c=>webUrl(c.mainsnak?.datavalue?.value)).filter(Boolean)
+                .sort((a,b)=>Number(matchesDestination(target,b))-Number(matchesDestination(target,a)));
+        }
+        function canonicalResultUrl(value) {
+            const u=webUrl(value);
+            if (!u) return null;
+            u.hash='';
+            for(const k of [...u.searchParams.keys()]) {
+                if (/^(utm_.+|fbclid|gclid|gad_source|msclkid)$/i.test(k)) u.searchParams.delete(k);
+            }
+            u.searchParams.sort();
+            return u;
+        }
         function rankWebResults(items, q) {
-            const query=webTokens(webQueryParts(q).positive), terms=[...new Set(query)], phrase=query.join(' '), best=new Map(), images=[];
+            const target=navigationTarget(q);
+            const query=webTokens(webQueryParts(q).positive), terms=[...new Set(query)], phrase=query.join(' ');
+            const best=new Map(), images=[], sites=new Map();
             for(const r of items) {
                 if(!matchesSearchConstraints(r,q))continue;
                 if(r.type==='image'){images.push(r);continue}
-                let u; try{u=new URL(r.url)}catch{continue}
-                if(!/^https?:$/.test(u.protocol))continue;
-                u.hash=''; for(const k of [...u.searchParams.keys()])if(/^(utm_.+|fbclid|gclid)$/i.test(k))u.searchParams.delete(k);
-                u.searchParams.sort();
-                const key=u.host.replace(/^www\./,'')+(u.pathname.replace(/\/$/,'')||'/')+u.search;
+                const u=canonicalResultUrl(r.url);
+                if (!u) continue;
+                const host=u.host.replace(/^www\./,'');
+                const key=host+(u.pathname.replace(/\/$/,'')||'/')+u.search;
                 const t=webTokens(r.title), title=new Set(t), snippet=new Set(webTokens(r.snippet)), domain=new Set(webTokens(u.hostname));
                 const covered=terms.filter(x=>title.has(x)||snippet.has(x)||domain.has(x)).length;
                 const coverage=terms.length>1 ? 14*covered/terms.length+(covered===terms.length?10:0) : 0;
-                const score=coverage+terms.reduce((n,x)=>n+(title.has(x)?9:snippet.has(x)?3:0)+(domain.has(x)?2:0),0)
+                let score=coverage+terms.reduce((n,x)=>n+(title.has(x)?9:snippet.has(x)?3:0)+(domain.has(x)?2:0),0)
                     +(phrase&&t.join(' ')===phrase?45:0)+(phrase&&(' '+t.join(' ')+' ').includes(' '+phrase+' ')?13:0)
                     +(Number.isInteger(r.webRank)?Math.max(0,8-r.webRank):0)+genericWebBoost(u,r,q,terms);
+                if (matchesDestination(target,u) && !r.translatedFallback) {
+                    const site=sites.get(host)||{sources:new Set(),paths:new Set(),origin:u.origin};
+                    if (u.protocol==='https:' && (!site.home || u.pathname==='/')) site.origin=u.origin;
+                    site.sources.add(r.source);
+                    site.paths.add(u.pathname);
+                    sites.set(host,site);
+                    score+=18;
+                    if (u.pathname==='/' && !u.search) {
+                        site.home=true;
+                        score+=u.protocol==='https:'?25:0;
+                    }
+                }
                 const old=best.get(key);
-                if(!old||(!r.translatedFallback&&old.r.translatedFallback)||(!!r.translatedFallback===!!old.r.translatedFallback&&(score>old.score||(score===old.score&&(r.webRank??99)<(old.r.webRank??99)))))best.set(key,{score,r});
+                if(!old||(!r.translatedFallback&&old.r.translatedFallback)||(!!r.translatedFallback===!!old.r.translatedFallback&&(score>old.score||(score===old.score&&(r.webRank??99)<(old.r.webRank??99)))))best.set(key,{score,r,host});
             }
-            return [...best.values()].sort((a,b)=>Number(!!a.r.translatedFallback)-Number(!!b.r.translatedFallback)||b.score-a.score||String(a.r.url).localeCompare(String(b.r.url))).map(x=>x.r).concat(images);
+            // Prefer a sourced homepage. A linked subpage can supply its origin,
+            // but never promote a URL mentioned only in a title or snippet.
+            for (const [host,site] of sites) {
+                if (!site.home && (site.paths.size>1 || target.host || ['wikidata','purili','tavily'].some(s=>site.sources.has(s)))) {
+                    const r={title:host,url:site.origin+'/',source:'homepage',snippet:'Linked by '+[...site.sources].join(', ')};
+                    best.set(host+'/',{score:0,r,host});
+                    site.home=true;
+                }
+                if (!site.home) continue;
+                const hit=best.get(host+'/');
+                hit.priority=1+Number(site.sources.has('wikidata'))*5+Math.min(3,site.sources.size-1);
+                hit.score+=Math.min(4,site.paths.size)*5;
+                hit.r={...hit.r,url:site.origin+'/',destination:true,providers:[...site.sources].sort()};
+            }
+            const sorted=[...best.values()].sort((a,b)=> (b.priority||0)-(a.priority||0)
+                ||Number(!!a.r.translatedFallback)-Number(!!b.r.translatedFallback)||b.score-a.score
+                ||String(a.r.url).localeCompare(String(b.r.url)));
+            // Preserve all results, spreading repeated hosts beyond the first screen.
+            const seen=new Map(), first=[], later=[];
+            const scoped=searchFilters(q).domains.length>0;
+            for (const {r,host} of sorted) {
+                const n=seen.get(host)||0;
+                seen.set(host,n+1);
+                (scoped || n<2 || first.length>=6 ? first : later).push(r);
+                if(first.length===6)first.push(...later.splice(0));
+            }
+            return first.concat(later,images);
         }
+
         function relaxedWebQuery(q) {
             if(webQueryParts(q).excluded.length)return '';
             if(/["“”]|(?:^|\s)[-\w]+:/.test(q))return '';
@@ -2104,13 +2189,16 @@
             const r=await fetchWithTimeout(url,{signal,credentials:'omit',cache:'no-store'},6000);
             if(!r.ok)throw Object.assign(new Error('Backup source HTTP '+r.status),{status:r.status});
             const data=await r.json();if(!Array.isArray(data.results))throw new Error('Invalid backup response');
-            const terms=[...new Set(webTokens(q))].filter(t=>t.length>=4&&!/^(datasheets?|datenblatter?|datenblatt|fiche|technique|technical|cable|kabel|sheet|specification|kaufen|buy|online|minimaler|biegeradius|guide|manual|website|filetype|www|https)$/i.test(t));
+            const terms=[...new Set(webTokens(webQueryParts(q).positive))].filter(t=>t.length>=4&&!/^(datasheets?|datenblatter?|datenblatt|fiche|technique|technical|cable|kabel|sheet|specification|kaufen|buy|online|minimaler|biegeradius|guide|manual|website|filetype|www|https)$/i.test(t));
+            const target=navigationTarget(q);
             const model=terms.filter(t=>/^\d{4,}$/.test(t));
             return data.results.flatMap((row,i)=>{
                 if(!row||typeof row.title!=='string'||typeof row.url!=='string')return [];
                 let u;try{u=new URL(row.url)}catch{return []}
                 if(!/^https?:$/.test(u.protocol)||u.username||u.password)return [];
                 const snippet=typeof row.description==='string'?row.description.replace(/<[^>]*>/g,'').slice(0,360):'';
+                const hit={title:row.title.slice(0,230),url:u.href,snippet,source:'purili',webRank:i};
+                if(matchesDestination(target,u))return [hit];
                 const sample=webTokens(row.title+' '+snippet+' '+u.href);
                 if(model.length&&!model.every(t=>sample.includes(t)))return [];
                 const families=[...q.matchAll(/\b[a-z]{2,}(?:-[a-z]{1,6})+\b/gi)].map(m=>webTokens(m[0]).join('')).filter(t=>t.length>=3);
@@ -2120,7 +2208,6 @@
                     const families=[...q.matchAll(/\b[a-z]{2,}(?:-[a-z]{1,6})+\b/gi)].map(m=>webTokens(m[0]).join(''));
                     if(!families.some(t=>t.length>=3&&sample.join('').includes(t)))return [];
                 }
-                const hit={title:row.title.slice(0,230),url:u.href,snippet,source:'purili',webRank:i};
                 return matchesSearchConstraints(hit,q)?[hit]:[];
             });
         }
@@ -3004,7 +3091,7 @@
                                 <div class="help-row" onclick="insertBang('!d')"><span class="help-cmd">!d [word]</span><span class="help-desc">Dictionary</span></div>
                                 <div class="help-row"><span class="help-cmd">DATASHEET</span><span class="help-desc">Adds a PDF search when needed.</span></div>
                                 <div class="help-row"><span class="help-cmd">"EXACT PHRASE"</span><span class="help-desc">Matches visible result metadata. When no match can be verified, retry without quotes.</span></div>
-                                <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Limit by domain. Add filetype:pdf.</span></div>
+                                <div class="help-row"><span class="help-cmd">site:example.org</span><span class="help-desc">Limit by domain. Exclude with -site:example.org or filter with filetype:pdf.</span></div>
                                 <div class="help-row"><span class="help-cmd">-word</span><span class="help-desc">Exclude a word or -"exact phrase".</span></div>
                                 <div class="help-row"><span class="help-cmd">LANGUAGE</span><span class="help-desc">Original query first. Optional English fallback for weak results.</span></div>
                                 <div class="help-row"><span class="help-cmd">SOURCES 1/12</span><span class="help-desc">One source had matches out of twelve checked.</span></div>
@@ -3641,7 +3728,8 @@
 
             const useWeb = !bangMatch && directWebEnabled && searchQuery.length<=350;
             const sCacheKey = `${searchQuery}|${activeSourceKeys.join(',')}|${activeBookKeys.join(',')}|${useWeb?'tavily-direct':''}`;
-            const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb);
+            const target=useWeb ? navigationTarget(searchQuery) : null;
+            const attemptedSources=activeSourceKeys.length+activeBookKeys.length+Number(useWeb)+Number(!!target);
             let backupAttempted=false,backupHits=0,staleUsed=false;
             const hitSources=new Set();
             const sourceInfo=(withHits,attempted)=>`${attempted} CHECKED · ${withHits} WITH HITS`;
@@ -3682,6 +3770,8 @@
 
             let resolvedInstant = null;
             let instantPromise = Promise.resolve(null);
+            const lookupSite=target && activeSourceKeys.includes('wikipedia');
+            const entity=lookupSite ? SOURCES.wikipedia.instant(searchQuery,signal) : null;
             if (cleanQuery.toLowerCase() === 'k8o5') {
                 instantPromise = Promise.resolve({
                     title: 'k8o5 (Universal Search Terminal)',
@@ -3700,7 +3790,7 @@
                         return { title: d[0].word.toUpperCase(), content: meanings, source: 'DICTIONARY', type: 'dict', url: d[0].sourceUrls?.[0] };
                     }).catch(() => null);
             } else if (activeSourceKeys.includes('wikipedia')) {
-                instantPromise = SOURCES.wikipedia.instant(searchQuery, signal);
+                instantPromise = entity || SOURCES.wikipedia.instant(searchQuery, signal);
             }
 
             instantPromise.then(inst => {
@@ -3709,21 +3799,33 @@
                 resolvedInstant = inst;
                 if(inst.source!=='SYSTEM IDENTITY')hitSources.add(inst.type==='dict'?'dictionary':'wikipedia');
                 showInstant(inst, inst.type);
-                if (inst.qid) {
-                    fetchWithTimeout(`https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${inst.qid}&property=P856&format=json&origin=*`, { signal }, 1500)
-                        .then(r => r.json())
-                        .then(wd => {
-                            if (mySearchId !== activeSearchId) return;
-                            const urlVal = wd?.claims?.P856?.[0]?.mainsnak?.datavalue?.value;
-                            if (urlVal && typeof urlVal === 'string') {
-                                inst.website = urlVal;
-                                showInstant(inst, inst.type);
-                            }
-                        }).catch(() => {});
-                }
             });
 
-            let streamedResults = [];
+            // Resolve website claims independently of dictionary answers. A
+            // domain has to match the query itself, even if the article is related.
+            const siteTask=(entity || instantPromise).then(async inst=>{
+                if (mySearchId!==activeSearchId || !inst?.qid || !matchesSearchConstraints(inst,searchQuery)) return;
+                const url='https://www.wikidata.org/w/api.php?action=wbgetclaims&property=P856&format=json&origin=*&entity='+encodeURIComponent(inst.qid);
+                const response=await fetchWithTimeout(url,{signal},2500);
+                if (!response.ok) return;
+                const claims=websiteClaims(await response.json(),target);
+                if (mySearchId!==activeSearchId || !claims.length) return;
+                if (resolvedInstant===inst) {
+                    inst.website=claims[0].href;
+                    showInstant(inst,inst.type);
+                }
+                const matches=claims.filter(u=>matchesDestination(target,u));
+                if (!matches.length) return;
+                hitSources.add('wikipedia');
+                for (const u of matches) streamedResults.push({
+                    title:u.hostname, url:u.href, source:'wikidata',
+                    snippet:truncateText(inst.content,220)
+                });
+                scheduleStreamRender();
+            });
+
+
+            const streamedResults = [];
             let streamedBooks = [];
             let hasRenderedAny = false;
             let renderBatchTimer = null;
@@ -3735,9 +3837,9 @@
                 const total=sorted.length+books.length;
                 const elapsed=Math.round(performance.now()-start);
                 $('stat-results').textContent=total;
-                setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted));
+                setSourceStats(hitSources.size,attemptedSources+Number(backupAttempted && !target));
                 $('stat-time').textContent=elapsed+'MS';
-                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted));
+                $('results-info').textContent=elapsed+'MS // '+sourceInfo(hitSources.size,attemptedSources+Number(backupAttempted && !target));
                 $('results-label').textContent=total||final?total+' '+(total===1?'RESULT':UI_STRINGS.en.results):'SEARCHING';
                 if(total||final){
                     state.results=sorted;
@@ -3792,7 +3894,20 @@
             const webTask=useWeb?fetchGeneralWeb(searchQuery,signal).then(rows=>{
                 if(mySearchId===activeSearchId&&rows.length){if(rows.some(r=>matchesSearchConstraints(r,searchQuery)))hitSources.add('tavily');streamedResults.push(...rows);scheduleStreamRender();}
             }).catch(e=>{webFailed=true;webLimited=e?.status===429;}):Promise.resolve();
-            await Promise.allSettled([instantPromise, webTask, ...sourcePromises, ...bookPromises]);
+            async function querySecondSource() {
+                backupAttempted=true;
+                try {
+                    const hits=await fetchBackupWeb(searchQuery,signal);
+                    if(mySearchId!==activeSearchId)return;
+                    backupHits=hits.length;
+                    if(backupHits){
+                        streamedResults.push(...hits);
+                        hitSources.add('purili');
+                        scheduleStreamRender();
+                    }
+                } catch { /* Other providers can still return results. */ }
+            }
+            await Promise.allSettled([instantPromise, siteTask, webTask, target && querySecondSource(), ...sourcePromises, ...bookPromises]);
             if(mySearchId!==activeSearchId)return;
             if(useWeb&&!webFailed&&needsDataSheetLookup(streamedResults,searchQuery)){
                 $('results-info').textContent+=' // LOOKING FOR DATA SHEETS';
@@ -3832,14 +3947,11 @@
                 }catch{webFailed=true;}
             }
             if(useWeb&&(webFailed||docLookupFailed||(!streamedResults.some(r=>r.type!=='image'&&matchesSearchConstraints(r,searchQuery))&&!streamedBooks.length&&!resolvedInstant))){
-                backupAttempted=true;
-                $('results-info').textContent+=' // CHECKING BACKUP SOURCE';
-                try {
-                    const hits=await fetchBackupWeb(searchQuery,signal);
+                if (!backupAttempted) {
+                    $('results-info').textContent+=' // CHECKING BACKUP SOURCE';
+                    await querySecondSource();
                     if(mySearchId!==activeSearchId)return;
-                    backupHits=hits.length;
-                    if(backupHits){streamedResults.push(...hits);hitSources.add('purili');}
-                } catch { if(mySearchId!==activeSearchId)return; }
+                }
                 if(webFailed&&!backupHits&&!streamedResults.some(r=>r.type!=='image')&&cachedSearch?.results?.length){
                     streamedResults.push(...cachedSearch.results);
                     streamedBooks.push(...(cachedSearch.bookResults||[]));
@@ -3849,7 +3961,7 @@
             clearTimeout(renderBatchTimer);
             if (mySearchId !== activeSearchId) return;
             updateStreamingUI(true);
-            if(webFailed||docLookupFailed||backupAttempted){
+            if((webFailed && !state.results.some(r=>r.destination))||docLookupFailed||(backupAttempted&&!target)){
                 const note=document.createElement('div');
                 note.className='section-header-bar';
                 note.setAttribute('role','status');
@@ -3870,7 +3982,7 @@
             if(englishFallback)$('results-info').textContent+=' // ENGLISH FALLBACK';
             if(docNote)$('results-info').textContent+=' // '+docNote;
             if(webFailed)$('results-info').textContent+=webLimited?' // TAVILY RATE LIMIT':' // WEB SOURCE UNAVAILABLE';
-            if(!webFailed&&!docLookupFailed&&!backupAttempted&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
+            if(!webFailed&&!docLookupFailed&&(!backupAttempted||target)&&!retryQuery&&(state.results.length||state.bookResults.length||resolvedInstant))searchCache.set(sCacheKey+'|'+Number(state.autoTranslate), {
                 docNote,
                 withHits: hitSources.size,
                 fallback: englishFallback,
@@ -4417,14 +4529,15 @@
                 textResults.forEach((r, i) => {
                     const el = document.createElement('div');
                     el.className = 'result';
+                    if (r.destination) el.classList.add('destination');
                     const safeSnippet = truncateText(r.snippet, 260);
                     el.innerHTML = `
                         <div class="result-index">${String(i + 1).padStart(2, '0')}</div>
                         <div class="result-body">
-                            <div class="result-source">${esc(r.source.toUpperCase())}</div>
-                            <div class="result-title">${esc(r.title)}</div>
+                            <div class="result-source">${r.destination ? 'HOMEPAGE // '+esc(r.providers.join(' + ').toUpperCase()) : esc(r.source.toUpperCase())}</div>
+                            <a class="result-title" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>
                             ${dataSheetIntent(state.query)&&matchingDataSheet(r,state.query)?'<span class="result-meta">DATA SHEET</span>':''}
-                            <div class="result-url">${esc(r.url)}</div>
+                            <a class="result-url" target="_blank" rel="noopener noreferrer">${esc(r.url)}</a>
                             <div class="result-snippet">${highlight(esc(safeSnippet), state.query)}</div>
                             ${r.meta ? `<div class="result-meta">
                                 ${r.meta.stars !== undefined ? `<span>STARS: ${fmt(r.meta.stars)}</span>` : ''}
@@ -4435,7 +4548,11 @@
                             </div>` : ''}
                         </div>
                     `;
-                    el.querySelector('.result-title').onclick = () => window.open(r.url, '_blank');
+                    const link=webUrl(r.url);
+                    if (link) {
+                        el.querySelector('.result-title').href=link.href;
+                        el.querySelector('.result-url').href=link.href;
+                    }
                     contentArea.appendChild(el);
                 });
             }
