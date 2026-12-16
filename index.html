@@ -1851,13 +1851,26 @@
                 }
             },
             hackernews: { name: 'HACKERNEWS', enabled: true, bang: '!hn', count: 0,
-                fetch: async (q, signal) => {
+                fetch: async (q, signal, target) => {
                     const url = !q.trim()
                         ? `https://hn.algolia.com/api/v1/search_by_date?tags=story&hitsPerPage=15`
                         : `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(q)}&tags=story&hitsPerPage=14`;
-                    const r = await fetchWithTimeout(url, { signal }, 2000);
-                    const d = await r.json();
-                    return (d.hits || []).filter(h => h.title).map(h => ({
+                    const stories=async endpoint=>{
+                        const r=await fetchWithTimeout(endpoint,{signal},2000);
+                        return (await r.json()).hits || [];
+                    };
+                    let hits=[];
+                    // Search indexed links instead of story titles for documentation portals.
+                    if (target?.docs) {
+                        for (const prefix of ['docs.','doc.']) {
+                            const endpoint='https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=12&restrictSearchableAttributes=url&query=';
+                            const rows=await stories(endpoint+encodeURIComponent(prefix+target.key));
+                            hits=rows.filter(h=>matchesDestination(target,webUrl(h.url)));
+                            if (hits.length || signal?.aborted) break;
+                        }
+                    }
+                    if (!hits.length) hits=await stories(url);
+                    return hits.filter(h => h.title).map(h => ({
                         title: h.title,
                         url: h.url || `https://news.ycombinator.com/item?id=${h.objectID}`,
                         snippet: `BY ${h.author || 'ANON'} // ${h.points || 0} PTS // ${h.num_comments || 0} CMTS`,
@@ -2157,7 +2170,7 @@
             // Prefer a sourced homepage. A linked subpage can supply its origin,
             // but never promote a URL mentioned only in a title or snippet.
             for (const [host,site] of sites) {
-                if (!site.home && (site.paths.size>1 || target.host || ['wikidata','purili','tavily'].some(s=>site.sources.has(s)))) {
+                if (!site.home && (site.paths.size>1 || target.host || (target.docs && site.sources.has('hackernews')) || ['wikidata','purili','tavily'].some(s=>site.sources.has(s)))) {
                     const r={title:host,url:site.origin+'/',source:'homepage',snippet:'Linked by '+[...site.sources].join(', ')};
                     best.set(host+'/',{score:0,r,host});
                     site.home=true;
@@ -3876,7 +3889,7 @@
 
             const sourcePromises = activeSourceKeys.map(async (k) => {
                 try {
-                    const r = await SOURCES[k].fetch(searchQuery, signal);
+                    const r = await SOURCES[k].fetch(searchQuery, signal, target);
                     if (mySearchId !== activeSearchId) return [];
                     SOURCES[k].count = r.length;
                     const el = $(`c-${k}`);

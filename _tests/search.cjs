@@ -56,6 +56,7 @@ assert.equal(rank([{...right,url:right.url+'docs'}],'example docs')[0].url,right
 assert.equal(rank([],'example').length,0);
 const oldApi={url:'https://docs.example.org/api/2.5/guide',title:'Example API 2.5',source:'tavily'};
 const unrelated={url:'https://docs.other.net/123',title:'Example docs',source:'hackernews'};
+assert.equal(rank([unrelated,{...oldApi,source:'hackernews'}],'example docs')[0].url,'https://docs.example.org/');
 for (const query of ['example docs','example documentation','example dokumentation']) {
     assert.equal(rank([unrelated,oldApi],query)[0].url,'https://docs.example.org/');
 }
