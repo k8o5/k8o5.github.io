@@ -89,7 +89,7 @@ test("signed service intent export is inert and excludes private key; tampering 
   const owner=await createIdentity(),publicOwner=publicIdentity(owner);
   const args={provider:example(),capability:"context.search",summary:"Search approved public records"};
   const resource=await serviceIntentResource(args);
-  const action={agent:"k8o5-demo",scope:"service.request",resource};
+  const action={agent:args.provider.id,scope:"service.request",resource};
   const grant=await issueGrant(owner,{...action,ttlMinutes:5});
   const receipt=await simulateAction(owner,action,[grant],[]);
   assert.equal(receipt.allowed,true);
@@ -108,8 +108,14 @@ test("signed service intent export is inert and excludes private key; tampering 
     assert.deepEqual(parsed.provider,importManifest(args.provider));
     await assert.rejects(exportServiceIntent({...args,permissionReceipt:receipt,identity:await createIdentity()}),/signature|identity/);
     await assert.rejects(exportServiceIntent({...args,summary:"Changed request",permissionReceipt:receipt,identity:publicOwner}),/exact intent/);
-    const forged={...receipt,agent:"changed-agent"};
+    const forged={...receipt,signature:receipt.signature.slice(0,-1)+"!"};
     await assert.rejects(exportServiceIntent({...args,permissionReceipt:forged,identity:publicOwner}),/signature|identity/);
+    const wrongAgentAction={...action,agent:"different-valid-agent"};
+    const wrongAgentGrant=await issueGrant(owner,{...wrongAgentAction,ttlMinutes:5});
+    const wrongAgentReceipt=await simulateAction(owner,wrongAgentAction,[wrongAgentGrant],[]);
+    assert.equal(wrongAgentReceipt.allowed,true);
+    assert.equal(await verifyReceipt(wrongAgentReceipt,publicOwner),true);
+    await assert.rejects(exportServiceIntent({...args,permissionReceipt:wrongAgentReceipt,identity:publicOwner}),/exact intent/);
     const denied=await simulateAction(owner,action,[],[]);
     assert.equal(denied.allowed,false);
     await assert.rejects(exportServiceIntent({...args,permissionReceipt:denied,identity:publicOwner}),/receipt/);
