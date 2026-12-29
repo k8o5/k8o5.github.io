@@ -1,4 +1,4 @@
-import {MINT,MAX_PACKS,MAX_SOURCES,MAX_IMPORT_BYTES,normalizePack,importPack,exportPack,searchURL,checkAddress,makeProofMessage,checkProof,getMembership,balanceText,toBase64} from './model.js?v=1.1.0';
+import {MINT,MAX_PACKS,MAX_SOURCES,MAX_IMPORT_BYTES,normalizePack,importPack,exportPack,searchURL,checkAddress,makeProofMessage,checkProof,getMembership,inspectCanonicalBalance,normalizeSignature,balanceText,toBase64} from './model.js?v=1.2.0';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text!==undefined)a.textContent=text;return a};
 const SOURCE=(label,url,param='q')=>({label,url,param});
@@ -104,11 +104,11 @@ $('import-file').onchange=async e=>{
 };
 
 $('mint').textContent=MINT;
-let providers=[],provider=null,address=null,membership=null,expires=0,sequence=0,expiryTimer=null,busy=false,proofVerified=false,balanceUnavailable=false,retryAfter=0,retryTimer=null;
+let providers=[],provider=null,address=null,membership=null,expires=0,sequence=0,expiryTimer=null,busy=false,proofVerified=false,balanceUnavailable=false,retryAfter=0,retryTimer=null,connectAlternative=false,signAlternative=false,signRoute='direct';
 const observedWallets=new WeakSet();
 function providerList(){
  const options=[['Phantom',window.phantom?.solana],['Solflare',window.solflare],['Backpack',window.backpack?.solana||window.backpack],['Injected Solana wallet',window.solana]];
- const seen=new Set();return options.filter(([,p])=>p&&typeof p.connect==='function'&&typeof p.signMessage==='function'&&!seen.has(p)&&seen.add(p));
+ const seen=new Set();return options.filter(([,p])=>p&&(typeof p.connect==='function'||(p.isPhantom&&typeof p.request==='function'))&&(typeof p.signMessage==='function'||(p.isPhantom&&typeof p.request==='function'))&&!seen.has(p)&&seen.add(p));
 }
 function syncProviders(){
  providers=providerList();const s=$('wallet');s.replaceChildren();
@@ -127,31 +127,56 @@ function updateDraftControl(){
 function renderMembership(message,badge='GUEST'){
  $('member-badge').textContent=badge;$('wallet-status').textContent=message;
  updateDraftControl();
- $('retry-balance').hidden=!(sessionValid()&&balanceUnavailable);
- $('retry-balance').disabled=busy||Date.now()<retryAfter;
- $('disconnect').hidden=!(address||membership||busy);$('connect').disabled=busy;$('wallet').disabled=busy||!providers.length;
+ const linked=!!(provider&&address);
+ $('sign-ownership').hidden=!(linked&&!proofVerified);$('sign-ownership').disabled=busy;
+ $('connect-request').hidden=!connectAlternative;$('connect-request').disabled=busy;
+ $('sign-request').hidden=!(linked&&!proofVerified&&signAlternative);$('sign-request').disabled=busy;
+ $('retry-balance').hidden=!(sessionValid()&&balanceUnavailable);$('retry-balance').disabled=busy||Date.now()<retryAfter;
+ $('disconnect').hidden=!(address||membership||busy);$('connect').disabled=busy||linked;$('wallet').disabled=busy||!providers.length;
 }
 function resetSession(message='No wallet connected.'){
- sequence++;clearTimeout(expiryTimer);clearTimeout(retryTimer);membership=null;address=null;provider=null;expires=0;busy=false;proofVerified=false;balanceUnavailable=false;retryAfter=0;
- $('include-proof').checked=false;renderMembership(message);
+ sequence++;clearTimeout(expiryTimer);clearTimeout(retryTimer);membership=null;address=null;provider=null;expires=0;busy=false;proofVerified=false;balanceUnavailable=false;retryAfter=0;connectAlternative=false;signAlternative=false;signRoute='direct';
+ $('include-proof').checked=false;
+ if($('submission').open)$('submission').close();
+ $('draft').value='';$('open-issue').removeAttribute('href');
+ renderMembership(message);
 }
-function getAddress(p,response){const key=response?.publicKey||p.publicKey;return checkAddress(key?.toBase58?.()||key?.toString?.()||'')}
-function sameAccount(p,a){return provider===p&&address===a&&getAddress(p)===a}
-async function sign(p,a,message){
- const before=Date.now();const response=await p.signMessage(new TextEncoder().encode(message),'utf8');
+function getAddress(p,response){
+ const key=response?.publicKey??p.publicKey;
+ const text=typeof key==='string'?key:key?.toBase58?.()||key?.toString?.()||'';
+ return checkAddress(text);
+}
+function sameAccount(p,a){
+ try{return provider===p&&address===a&&p.isConnected!==false&&getAddress(p)===a}catch{return false}
+}
+function errorDetail(stage,error){
+ const raw=typeof error?.message==='string'?error.message:typeof error==='string'?error:'Unexpected error';
+ const code=Number.isInteger(error?.code)||typeof error?.code==='string'&&/^-?\d{1,8}$/.test(error.code)?Number(error.code):null;
+ const hints={4001:'Request rejected or closed. Retry only when you want to.',4100:'Wallet has not authorized the account. Forget this session and reconnect.',4900:'Wallet disconnected. Unlock or reconnect the wallet.',[-32000]:'Wallet rejected the input parameters.',[-32002]:'Another wallet approval may still be open. Resolve it before retrying.',[-32601]:'Selected provider method is unavailable.',[-32603]:'Wallet reported an internal error. Unlock the wallet and resolve any pending approval before retrying.'};
+ return stage+' failed'+(code!==null?' (code '+code+')':'')+': '+raw.slice(0,200)+(hints[code]?' '+hints[code]:'')+' Public balance lookup remains available without signing.';
+}
+function canRequest(p){return !!(p?.isPhantom&&typeof p.request==='function')}
+async function askSignature(p,a,message,route='direct'){
+ if(!sameAccount(p,a))throw Error('Connected wallet account is unavailable or changed.');
+ const before=Date.now(),encoded=new TextEncoder().encode(message);
+ const response=route==='request'?await p.request({method:'signMessage',params:{message:encoded,display:'utf8'}}):await p.signMessage(encoded,'utf8');
  if(Date.now()-before>300000)throw Error('Proof expired. Try again.');
  const key=response?.publicKey;
- if(key&&(key.toBase58?.()||key.toString?.())!==a)throw Error('Wallet account changed.');
- const sig=response?.signature??response;
- if(!(sig instanceof Uint8Array)&&!ArrayBuffer.isView(sig))throw Error('Wallet returned an unsupported signature format.');
- const bytes=new Uint8Array(sig.buffer,sig.byteOffset,sig.byteLength);
+ if(key&&(typeof key==='string'?key:key.toBase58?.()||key.toString?.())!==a)throw Error('Wallet returned another public key.');
+ if(!sameAccount(p,a))throw Error('Connected wallet account changed.');
+ return normalizeSignature(response,encoded);
+}
+async function sign(p,a,message){
+ const bytes=await askSignature(p,a,message,signRoute);
  await checkProof(a,message,bytes);
+ if(!sameAccount(p,a))throw Error('Connected wallet account changed.');
  return bytes;
 }
 function observeWallet(p){
  if(typeof p.on!=='function'||observedWallets.has(p))return;
  observedWallets.add(p);
- for(const event of ['accountChanged','disconnect'])p.on(event,()=>{if(provider===p)resetSession('Wallet session ended or account changed. Verify again.')});
+ p.on('accountChanged',key=>{if(provider!==p)return;let next;try{next=typeof key==='string'?key:key?.toBase58?.()||key?.toString?.()}catch{}if(!next||next!==address)resetSession('Wallet account changed. Reconnect and verify again.')});
+ p.on('disconnect',()=>{if(provider===p)resetSession('Wallet disconnected. Reconnect and verify again.')});
 }
 function showBalance(result,a){
  membership=result;balanceUnavailable=false;busy=false;retryAfter=0;
@@ -177,24 +202,67 @@ async function runBalanceCheck(p,a,nonce){
   showUnavailable(e)
  }
 }
-$('connect').onclick=async()=>{
- if(!providers.length){syncProviders();if(!providers.length){renderMembership('No injected Solana wallet detected. Use a compatible wallet browser or extension, or continue as guest.');return}}
+async function connectWallet(route='direct'){
+ if(busy||provider&&address)return;
+ if(!providers.length){syncProviders();if(!providers.length){renderMembership('No injected Solana wallet detected. Use a compatible wallet browser or extension, or check any public wallet balance below.');return}}
  const selectedProvider=providers[Number($('wallet').value)]?.[1];if(!selectedProvider)return;
- resetSession();const nonce=++sequence;provider=selectedProvider;busy=true;renderMembership('Waiting for wallet connection…','CHECKING');
+ resetSession();const nonce=++sequence,p=selectedProvider;provider=p;busy=true;renderMembership('Opening connection request in wallet…','CONNECTING');
+ let stage='Wallet connection';
  try{
-  const connection=await provider.connect();
+  let connection;
+  if(p.isConnected===true&&p.publicKey){connection={publicKey:p.publicKey}}
+  else if(route==='request'||typeof p.connect!=='function'){
+   if(!canRequest(p))throw Error('Wallet does not support the Phantom request API.');
+   connection=await p.request({method:'connect'})
+  }else connection=await p.connect();
   if(nonce!==sequence)return;
-  address=getAddress(provider,connection);const a=address,p=provider;observeWallet(p);
-  renderMembership('Approve the one-time ownership message in your wallet. No transaction.','CHECKING');
+  stage='Connected account';
+  address=getAddress(p,connection);
+  if(!sameAccount(p,address))throw Error('Wallet did not expose a matching connected account. Unlock the wallet before retrying.');
+  observeWallet(p);busy=false;connectAlternative=false;
+  renderMembership('Wallet connected; ownership NOT yet verified.\n'+address+'\nTap SIGN OWNERSHIP to request a separate fee-free text signature.','CONNECTED / UNVERIFIED');
+ }catch(error){
+  if(nonce!==sequence)return;
+  resetSession(errorDetail(stage,error));
+  connectAlternative=canRequest(p)&&Number(error?.code)!==4001&&Number(error?.code)!==-32002;
+  renderMembership($('wallet-status').textContent,'GUEST');
+ }
+}
+async function verifyOwnership(route='direct'){
+ if(busy||proofVerified||!provider||!address)return;
+ const p=provider,a=address,nonce=sequence;
+ if(!sameAccount(p,a)){resetSession('Wallet is not connected to the expected account. Reconnect.');return}
+ if(route==='request'&&!canRequest(p))return;
+ if(route==='direct'&&typeof p.signMessage!=='function'){if(canRequest(p))route='request';else return}
+ busy=true;signAlternative=false;renderMembership('Preparing a one-time ownership message…','SIGNING');
+ let stage='Signature message preparation';
+ try{
   expires=Date.now()+300000;
   const message=await makeProofMessage(a,location.origin);
-  await sign(p,a,message);
+  if(nonce!==sequence)return;
+  stage='Wallet signing';
+  renderMembership('Approve the text signature in your wallet. No transaction or fee.','SIGNING');
+  const bytes=await askSignature(p,a,message,route);
+  if(nonce!==sequence)return;
+  stage='Local signature verification';
+  await checkProof(a,message,bytes);
   if(nonce!==sequence)return;
   if(!sameAccount(p,a)||Date.now()>=expires)throw Error('Wallet verification expired or changed.');
-  proofVerified=true;expiryTimer=setTimeout(()=>resetSession('Local verification expired. Verify again to submit.'),Math.max(1,expires-Date.now()));
+  proofVerified=true;signRoute=route;expiryTimer=setTimeout(()=>resetSession('Local verification expired. Reconnect and verify again.'),Math.max(1,expires-Date.now()));
   await runBalanceCheck(p,a,nonce);
- }catch(e){if(nonce===sequence)resetSession('Verification not completed. '+(e.message||'Try again.'))}
-};
+ }catch(error){
+  if(nonce!==sequence)return;
+  clearTimeout(expiryTimer);proofVerified=false;expires=0;busy=false;membership=null;balanceUnavailable=false;
+  if(!sameAccount(p,a)){resetSession(errorDetail(stage,error));return}
+  signAlternative=canRequest(p)&&Number(error?.code)!==4001&&Number(error?.code)!==-32002;
+  renderMembership(errorDetail(stage,error)+'\nWallet connected but ownership NOT verified.','CONNECTED / UNVERIFIED');
+ }
+}
+$('connect').onclick=()=>connectWallet('direct');
+$('connect-request').onclick=()=>connectWallet('request');
+$('sign-ownership').onclick=()=>verifyOwnership('direct');
+$('sign-request').onclick=()=>verifyOwnership('request');
+$('wallet').onchange=()=>resetSession('Wallet selection changed. Connect to continue.');
 $('retry-balance').onclick=()=>{
  if(!sessionValid()||busy||Date.now()<retryAfter)return;
  const p=provider,a=address,nonce=sequence;
@@ -250,6 +318,26 @@ $('prepare').onclick=async()=>{
 $('submission-close').onclick=()=>{$('submission').close();$('draft').value='';$('open-issue').removeAttribute('href')};
 $('submission').addEventListener('close',()=>{$('draft').value='';$('open-issue').removeAttribute('href')});
 $('copy-draft').onclick=async()=>{try{await navigator.clipboard.writeText($('draft').value);$('draft-note').textContent='Copied. Review before posting.'}catch{$('draft').focus();$('draft').select();$('draft-note').textContent='Select and copy the draft manually.'}};
+let publicSequence=0;
+function clearPublic(){
+ publicSequence++;$('public-wallet').value='';$('public-check').disabled=false;$('public-status').textContent='Address ownership not verified. No wallet access required.';
+}
+$('public-clear').onclick=clearPublic;
+$('public-wallet').oninput=()=>{publicSequence++;$('public-check').disabled=false;$('public-status').textContent='Address ownership not verified. Check the public canonical account.'};
+$('public-check').onclick=async()=>{
+ const input=$('public-wallet').value.trim();const nonce=++publicSequence;let a;
+ try{a=checkAddress(input)}catch{$('public-status').textContent='Invalid Solana public address. Never enter a seed phrase or private key.';return}
+ $('public-check').disabled=true;$('public-status').textContent='Checking public canonical account. No ownership verification or wallet approval…';
+ try{
+  const result=await inspectCanonicalBalance(a);
+  if(nonce!==publicSequence)return;
+  const detail=result.holder?'Canonical balance: '+balanceText(result.raw,result.decimals)+' $K8O5':result.present?'Canonical account balance: 0 $K8O5':'Canonical account does not exist.';
+  $('public-status').textContent=detail+'\nFinalized slot: '+result.slot+(result.frozen?' · Frozen account':'')+'\nOther token accounts not checked. Address ownership NOT verified. No membership access granted.';
+ }catch(error){
+  if(nonce===publicSequence)$('public-status').textContent='Public balance unavailable: '+(error.message||'RPC unavailable.')+'\nNo holding or ownership determination.';
+ }finally{if(nonce===publicSequence)$('public-check').disabled=false}
+};
+$('public-wallet').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing&&!$('public-check').disabled){e.preventDefault();$('public-check').click()}});
 $('theme').onclick=()=>{
  const light=document.documentElement.classList.toggle('light');
  try{localStorage.setItem('k8o5.packs.theme',light?'light':'dark')}catch{}

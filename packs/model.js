@@ -60,9 +60,31 @@ export async function makeProofMessage(address,origin,packJSON=null) {
   checkAddress(address);
   const now=new Date();
   const nonce=toHex(crypto.getRandomValues(new Uint8Array(24)));
-  const lines=['K8O5 Search Packs — wallet ownership proof, v1','Origin: '+origin,'Network: Solana mainnet-beta','Wallet: '+address,'Mint: '+MINT,'Purpose: '+(packJSON===null?'Verify local membership only':'Attest to the exact search pack (SHA-256 below)'),'Nonce: '+nonce,'Issued: '+now.toISOString(),'Expires: '+new Date(now.getTime()+300000).toISOString(),'This signs a text message only. No transaction, transfer, approval, or fee.'];
+  const lines=['K8O5 Search Packs - wallet ownership proof, v2','Origin: '+origin,'Network: Solana mainnet-beta','Wallet: '+address,'Mint: '+MINT,'Purpose: '+(packJSON===null?'Verify local membership only':'Attest to the exact search pack (SHA-256 below)'),'Nonce: '+nonce,'Issued: '+now.toISOString(),'Expires: '+new Date(now.getTime()+300000).toISOString(),'This signs a text message only. No transaction, transfer, approval, or fee.'];
   if(packJSON!==null)lines.push('Pack SHA-256: '+toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(packJSON)))));
   return lines.join('\n');
+}
+export function normalizeSignature(response,expectedMessage=null){
+ const value=response?.signature??response;
+ function bytes(input,max){
+  if(ArrayBuffer.isView(input)){
+   if(input.BYTES_PER_ELEMENT!==1||input.byteLength>max)throw Error('Wallet returned invalid byte data.');
+   return Uint8Array.from(new Uint8Array(input.buffer,input.byteOffset,input.byteLength));
+  }
+  if(Object.prototype.toString.call(input)==='[object ArrayBuffer]'){
+   if(input.byteLength>max)throw Error('Wallet returned invalid byte data.');
+   return Uint8Array.from(new Uint8Array(input));
+  }
+  const arr=Array.isArray(input)?input:(input?.type==='Buffer'&&Array.isArray(input.data)?input.data:null);
+  if(!arr||arr.length>max||arr.some(x=>!Number.isInteger(x)||x<0||x>255))throw Error('Wallet returned unsupported byte data.');
+  return Uint8Array.from(arr);
+ }
+ const signature=bytes(value,64);if(signature.length!==64)throw Error('Wallet returned invalid signature length.');
+ if(response?.signedMessage!==undefined&&expectedMessage!==null){
+  const returned=bytes(response.signedMessage,expectedMessage.length);
+  if(returned.length!==expectedMessage.length||returned.some((x,i)=>x!==expectedMessage[i]))throw Error('Wallet returned a different signed message.');
+ }
+ return signature;
 }
 export async function checkProof(address,message,signature) {
   const keyBytes=decodeBase58(checkAddress(address));
@@ -124,22 +146,33 @@ export function deriveCanonicalAccount(address,PublicKey){
  const [ata]=PublicKey.findProgramAddressSync([new PublicKey(address).toBytes(),new PublicKey(TOKEN_2022).toBytes(),new PublicKey(MINT).toBytes()],new PublicKey(ASSOCIATED_TOKEN));
  return checkAddress(ata.toBase58());
 }
-export function parseCanonicalMembership(mintInfo,accountInfo,address,ata){
+export function parseCanonicalBalance(mintInfo,accountInfo,address,ata){
  checkAddress(ata);
  if(!accountInfo||!Object.hasOwn(accountInfo,'value')||!Number.isSafeInteger(accountInfo.context?.slot))throw Error('Invalid canonical token account response.');
  const result=parseMembership(mintInfo,{context:accountInfo.context,value:accountInfo.value===null?[]:[{pubkey:ata,account:accountInfo.value}]},address);
+ return {...result,scope:'canonical-account',account:ata,present:accountInfo.value!==null};
+}
+export function parseCanonicalMembership(mintInfo,accountInfo,address,ata){
+ const result=parseCanonicalBalance(mintInfo,accountInfo,address,ata);
  if(!result.holder)throw Error('Canonical token account empty or missing; other token accounts may still hold $K8O5.');
- return {...result,scope:'canonical-account',account:ata};
+ return result;
+}
+// Separate public, read-only canonical-account lookup. No wallet session or proof is created.
+export async function inspectCanonicalBalance(address,PublicKey=null){
+ checkAddress(address);
+ const Key=PublicKey||await loadWeb3PublicKey();
+ const ata=deriveCanonicalAccount(address,Key);
+ const opt={encoding:'jsonParsed',commitment:'finalized'};
+ const [mint,account]=await Promise.all([rpc(CANONICAL_RPC,'getAccountInfo',[MINT,opt]),rpc(CANONICAL_RPC,'getAccountInfo',[ata,opt])]);
+ return {...parseCanonicalBalance(mint,account,address,ata),endpoint:CANONICAL_RPC,checkedAt:Date.now()};
 }
 export async function getMembership(address,PublicKey=null) {
  checkAddress(address);
  const errors=[];
  try{
-  const Key=PublicKey||await loadWeb3PublicKey();
-  const ata=deriveCanonicalAccount(address,Key);
-  const opt={encoding:'jsonParsed',commitment:'finalized'};
-  const [mint,account]=await Promise.all([rpc(CANONICAL_RPC,'getAccountInfo',[MINT,opt]),rpc(CANONICAL_RPC,'getAccountInfo',[ata,opt])]);
-  return {...parseCanonicalMembership(mint,account,address,ata),endpoint:CANONICAL_RPC,checkedAt:Date.now()};
+  const result=await inspectCanonicalBalance(address,PublicKey);
+  if(!result.holder)throw Error('Canonical token account empty or missing; other token accounts may still hold $K8O5.');
+  return result;
  }catch(error){errors.push(new URL(CANONICAL_RPC).hostname+': '+(error.message||'Unavailable'))}
  for(const endpoint of ENDPOINTS){
   try{
