@@ -168,7 +168,7 @@ export async function exportServiceIntent({provider,capability,summary,permissio
   const intent=intentBody({provider,capability,summary});
   const resource=await serviceIntentResource({provider,capability,summary});
   if (!plain(permissionReceipt) || permissionReceipt.kind !== "k8o5.receipt.v1" ||
-      permissionReceipt.scope !== "service.request" || permissionReceipt.resource !== resource ||
+      permissionReceipt.scope !== "service.request" || permissionReceipt.resource !== resource || permissionReceipt.agent !== intent.provider.id ||
       permissionReceipt.allowed !== true || permissionReceipt.simulated !== true)
     throw new Error("An allowed simulated local policy receipt bound to this exact intent is required.");
   const {verifyReceipt,publicIdentity}=await import("./policy.mjs");
