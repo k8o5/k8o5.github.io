@@ -1,0 +1,114 @@
+export const MINT = '3FkfFXtMDVkKJ6SAouMSK4qYFmErYxSnAUx6vP52pump';
+export const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+export const ENDPOINTS = ['https://solana-rpc.publicnode.com','https://api.mainnet-beta.solana.com'];
+export const MAX_PACKS = 24;
+export const MAX_SOURCES = 8;
+export const MAX_IMPORT_BYTES = 65536;
+const ALPHABET='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+
+function field(value,max,label) {
+  if(typeof value !== 'string' || value.length > max || !value.trim() || /[\u0000-\u001f\u007f]/.test(value)) throw Error(label+' must be 1–'+max+' characters.');
+  return value.trim();
+}
+export function normalizeSource(src) {
+  if(!src || typeof src !== 'object' || Array.isArray(src)) throw Error('Invalid source.');
+  const label=field(src.label,40,'Source name');
+  const raw=field(src.url,320,'Source URL');
+  let u; try {u=new URL(raw)} catch {throw Error('Use an absolute HTTPS URL.')}
+  if(u.protocol!=='https:' || u.username || u.password || u.port || !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(u.hostname) || /(^|\.)(localhost|local|internal|test|invalid|onion)$/i.test(u.hostname) || /^[\d.]+$/.test(u.hostname)) throw Error('Use a public HTTPS website, without credentials or custom ports.');
+  if(u.href.length>320) throw Error('Source URL is too long.');
+  const param=field(src.param,40,'Search parameter');
+  if(!/^[a-z0-9._~-]+$/i.test(param)) throw Error('Invalid search parameter name.');
+  return {label,url:u.href,param};
+}
+export function normalizePack(pack) {
+  if(!pack || typeof pack !== 'object' || Array.isArray(pack)) throw Error('Invalid pack.');
+  if(!Array.isArray(pack.sources) || pack.sources.length < 1 || pack.sources.length>MAX_SOURCES) throw Error('A pack needs 1–'+MAX_SOURCES+' sources.');
+  return {name:field(pack.name,64,'Pack name'),description:field(pack.description||'My personal search collection',160,'Description'),sources:pack.sources.map(normalizeSource)};
+}
+export function importPack(text) {
+  if(typeof text!=='string' || new TextEncoder().encode(text).length>MAX_IMPORT_BYTES) throw Error('Import exceeds 64 KiB.');
+  let parsed; try {parsed=JSON.parse(text)} catch {throw Error('Invalid JSON.')}
+  if(parsed.version!==1) throw Error('Unsupported or missing pack version.');
+  return normalizePack(parsed.pack);
+}
+export function exportPack(pack) {return JSON.stringify({version:1,pack:normalizePack(pack)},null,2)}
+export function searchURL(src,query) {
+  const validated=normalizeSource(src);
+  const u=new URL(validated.url);
+  u.searchParams.set(validated.param,field(query,300,'Search query'));
+  return u.href;
+}
+export function decodeBase58(str) {
+  if(typeof str!=='string'||str.length<1||str.length>90) throw Error('Invalid base58 key.');
+  let x=0n; for(const c of str){const n=ALPHABET.indexOf(c); if(n<0) throw Error('Invalid base58 key.');x=x*58n+BigInt(n)}
+  const out=[]; while(x>0n){out.unshift(Number(x&255n));x>>=8n}
+  for(const c of str){if(c!=='1')break;out.unshift(0)}
+  return Uint8Array.from(out);
+}
+export function checkAddress(address) {
+  if(decodeBase58(address).length!==32)throw Error('Invalid Solana wallet address.');
+  return address;
+}
+export function toHex(bytes) {return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
+export function toBase64(bytes) {return btoa(String.fromCharCode(...bytes))}
+export async function makeProofMessage(address,origin,packJSON=null) {
+  checkAddress(address);
+  const now=new Date();
+  const nonce=toHex(crypto.getRandomValues(new Uint8Array(24)));
+  const lines=['K8O5 Search Packs — wallet ownership proof, v1','Origin: '+origin,'Network: Solana mainnet-beta','Wallet: '+address,'Mint: '+MINT,'Purpose: '+(packJSON===null?'Verify local membership only':'Attest to the exact search pack (SHA-256 below)'),'Nonce: '+nonce,'Issued: '+now.toISOString(),'Expires: '+new Date(now.getTime()+300000).toISOString(),'This signs a text message only. No transaction, transfer, approval, or fee.'];
+  if(packJSON!==null)lines.push('Pack SHA-256: '+toHex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(packJSON)))));
+  return lines.join('\n');
+}
+export async function checkProof(address,message,signature) {
+  const keyBytes=decodeBase58(checkAddress(address));
+  if(!(signature instanceof Uint8Array)||signature.length!==64)throw Error('Wallet returned an invalid signature.');
+  let key; try {key=await crypto.subtle.importKey('raw',keyBytes,{name:'Ed25519'},false,['verify'])}
+  catch {throw Error('This browser does not support secure Ed25519 verification. Use an updated wallet browser.')}
+  if(!await crypto.subtle.verify('Ed25519',key,signature,new TextEncoder().encode(message)))throw Error('Wallet signature did not verify.');
+  return true;
+}
+export function parseMembership(mintInfo,accounts,address) {
+  checkAddress(address);
+  const mint=mintInfo?.value;
+  const decimals=mint?.data?.parsed?.info?.decimals;
+  if(mint?.owner!==TOKEN_2022 || mint?.data?.parsed?.type!=='mint' || !Number.isInteger(decimals)||decimals<0||decimals>255)throw Error('RPC did not return the expected Token-2022 mint.');
+  if(!Array.isArray(accounts?.value)||!Number.isSafeInteger(accounts?.context?.slot))throw Error('Invalid RPC account response.');
+  let amount=0n, frozen=0, matched=0;
+  const keys=new Set();
+  for(const record of accounts.value){
+    const a=record?.account,i=a?.data?.parsed?.info;
+    if(a?.owner!==TOKEN_2022 || a?.data?.parsed?.type!=='account' || !i || i.owner!==address || i.mint!==MINT || i.tokenAmount?.decimals!==decimals || typeof i.tokenAmount?.amount!=='string'||!/^\d{1,40}$/.test(i.tokenAmount.amount) || typeof record.pubkey!=='string' || keys.has(record.pubkey))throw Error('RPC returned an unexpected or unparsed token account.');
+    keys.add(record.pubkey);
+    matched++;
+    amount+=BigInt(i.tokenAmount.amount);
+    if(i.state==='frozen')frozen++;
+  }
+  return {holder:amount>0n,raw:amount.toString(),decimals,matched,frozen,slot:accounts.context.slot};
+}
+export function balanceText(raw,decimals) {
+  const s=raw.padStart(decimals+1,'0');
+  if(!decimals)return s;
+  return s.slice(0,-decimals)+((s.slice(-decimals).replace(/0+$/,'').length)?'.'+s.slice(-decimals).replace(/0+$/,''):'');
+}
+async function rpc(endpoint,method,params) {
+  const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),8000);
+  try{
+    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),signal:ctl.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+    if(!r.ok)throw Error('HTTP '+r.status);
+    const d=await r.json();if(d.error||!d.result)throw Error(d.error?.message||'Missing result');
+    return d.result;
+  }finally{clearTimeout(timer)}
+}
+export async function getMembership(address) {
+  checkAddress(address);
+  const errors=[];
+  for(const endpoint of ENDPOINTS) {
+    try{
+      const opt={encoding:'jsonParsed',commitment:'finalized'};
+      const [mint,accounts]=await Promise.all([rpc(endpoint,'getAccountInfo',[MINT,opt]),rpc(endpoint,'getTokenAccountsByOwner',[address,{mint:MINT},opt])]);
+      return {...parseMembership(mint,accounts,address),endpoint,checkedAt:Date.now()};
+    }catch(e){errors.push(new URL(endpoint).hostname+': '+(e.message||'Unavailable'))}
+  }
+  throw Error('Balance check unavailable. Try again later. '+errors.join(' / '));
+}
