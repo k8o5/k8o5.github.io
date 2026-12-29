@@ -1,5 +1,9 @@
 export const MINT = '3FkfFXtMDVkKJ6SAouMSK4qYFmErYxSnAUx6vP52pump';
 export const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+export const ASSOCIATED_TOKEN = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+export const CANONICAL_RPC = 'https://public-solana-mainnet.rpcnode.dev';
+export const WEB3_SRC = 'https://unpkg.com/@solana/web3.js@1.87.6/lib/index.iife.min.js';
+export const WEB3_SRI = 'sha384-frt8Dafwfh70NeaBS1T4CRjuekut3aQwBwRGErSdQ+htbmU6sT8P2lc07CA03Kix';
 export const ENDPOINTS = ['https://solana-rpc.publicnode.com','https://api.mainnet-beta.solana.com'];
 export const MAX_PACKS = 24;
 export const MAX_SOURCES = 8;
@@ -72,13 +76,13 @@ export function parseMembership(mintInfo,accounts,address) {
   checkAddress(address);
   const mint=mintInfo?.value;
   const decimals=mint?.data?.parsed?.info?.decimals;
-  if(mint?.owner!==TOKEN_2022 || mint?.data?.parsed?.type!=='mint' || !Number.isInteger(decimals)||decimals<0||decimals>255)throw Error('RPC did not return the expected Token-2022 mint.');
+  if(mint?.owner!==TOKEN_2022 || mint?.executable!==false || mint?.data?.parsed?.type!=='mint' || !Number.isInteger(decimals)||decimals<0||decimals>255)throw Error('RPC did not return the expected Token-2022 mint.');
   if(!Array.isArray(accounts?.value)||!Number.isSafeInteger(accounts?.context?.slot))throw Error('Invalid RPC account response.');
   let amount=0n, frozen=0, matched=0;
   const keys=new Set();
   for(const record of accounts.value){
     const a=record?.account,i=a?.data?.parsed?.info;
-    if(a?.owner!==TOKEN_2022 || a?.data?.parsed?.type!=='account' || !i || i.owner!==address || i.mint!==MINT || i.tokenAmount?.decimals!==decimals || typeof i.tokenAmount?.amount!=='string'||!/^\d{1,40}$/.test(i.tokenAmount.amount) || typeof record.pubkey!=='string' || keys.has(record.pubkey))throw Error('RPC returned an unexpected or unparsed token account.');
+    if(a?.owner!==TOKEN_2022 || a?.executable!==false || a?.data?.parsed?.type!=='account' || !i || i.owner!==address || i.mint!==MINT || i.tokenAmount?.decimals!==decimals || typeof i.tokenAmount?.amount!=='string'||!/^\d{1,20}$/.test(i.tokenAmount.amount)||BigInt(i.tokenAmount.amount)>18446744073709551615n||!['initialized','frozen'].includes(i.state) || typeof record.pubkey!=='string' || keys.has(record.pubkey))throw Error('RPC returned an unexpected or unparsed token account.');
     keys.add(record.pubkey);
     matched++;
     amount+=BigInt(i.tokenAmount.amount);
@@ -100,15 +104,49 @@ async function rpc(endpoint,method,params) {
     return d.result;
   }finally{clearTimeout(timer)}
 }
-export async function getMembership(address) {
-  checkAddress(address);
-  const errors=[];
-  for(const endpoint of ENDPOINTS) {
-    try{
-      const opt={encoding:'jsonParsed',commitment:'finalized'};
-      const [mint,accounts]=await Promise.all([rpc(endpoint,'getAccountInfo',[MINT,opt]),rpc(endpoint,'getTokenAccountsByOwner',[address,{mint:MINT},opt])]);
-      return {...parseMembership(mint,accounts,address),endpoint,checkedAt:Date.now()};
-    }catch(e){errors.push(new URL(endpoint).hostname+': '+(e.message||'Unavailable'))}
-  }
-  throw Error('Balance check unavailable. Try again later. '+errors.join(' / '));
+let web3Promise;
+function loadWeb3PublicKey(){
+ if(globalThis.solanaWeb3?.PublicKey)return Promise.resolve(globalThis.solanaWeb3.PublicKey);
+ if(web3Promise)return web3Promise;
+ if(typeof document==='undefined')return Promise.reject(Error('Solana address derivation library unavailable.'));
+ web3Promise=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');script.src=WEB3_SRC;script.integrity=WEB3_SRI;script.crossOrigin='anonymous';script.async=true;script.referrerPolicy='no-referrer';
+  let ended=false;const finish=error=>{if(ended)return;ended=true;clearTimeout(timer);if(error){script.remove();reject(error)}else resolve(globalThis.solanaWeb3.PublicKey)};
+  script.onload=()=>finish(globalThis.solanaWeb3?.PublicKey?null:Error('Solana address derivation unavailable.'));
+  script.onerror=()=>finish(Error('Solana address derivation library failed to load.'));
+  const timer=setTimeout(()=>finish(Error('Solana address derivation library timed out.')),8000);
+  document.head.append(script);
+ }).catch(error=>{web3Promise=null;throw error});
+ return web3Promise;
+}
+export function deriveCanonicalAccount(address,PublicKey){
+ checkAddress(address);
+ const [ata]=PublicKey.findProgramAddressSync([new PublicKey(address).toBytes(),new PublicKey(TOKEN_2022).toBytes(),new PublicKey(MINT).toBytes()],new PublicKey(ASSOCIATED_TOKEN));
+ return checkAddress(ata.toBase58());
+}
+export function parseCanonicalMembership(mintInfo,accountInfo,address,ata){
+ checkAddress(ata);
+ if(!accountInfo||!Object.hasOwn(accountInfo,'value')||!Number.isSafeInteger(accountInfo.context?.slot))throw Error('Invalid canonical token account response.');
+ const result=parseMembership(mintInfo,{context:accountInfo.context,value:accountInfo.value===null?[]:[{pubkey:ata,account:accountInfo.value}]},address);
+ if(!result.holder)throw Error('Canonical token account empty or missing; other token accounts may still hold $K8O5.');
+ return {...result,scope:'canonical-account',account:ata};
+}
+export async function getMembership(address,PublicKey=null) {
+ checkAddress(address);
+ const errors=[];
+ try{
+  const Key=PublicKey||await loadWeb3PublicKey();
+  const ata=deriveCanonicalAccount(address,Key);
+  const opt={encoding:'jsonParsed',commitment:'finalized'};
+  const [mint,account]=await Promise.all([rpc(CANONICAL_RPC,'getAccountInfo',[MINT,opt]),rpc(CANONICAL_RPC,'getAccountInfo',[ata,opt])]);
+  return {...parseCanonicalMembership(mint,account,address,ata),endpoint:CANONICAL_RPC,checkedAt:Date.now()};
+ }catch(error){errors.push(new URL(CANONICAL_RPC).hostname+': '+(error.message||'Unavailable'))}
+ for(const endpoint of ENDPOINTS){
+  try{
+   const opt={encoding:'jsonParsed',commitment:'finalized'};
+   const [mint,accounts]=await Promise.all([rpc(endpoint,'getAccountInfo',[MINT,opt]),rpc(endpoint,'getTokenAccountsByOwner',[address,{mint:MINT},opt])]);
+   return {...parseMembership(mint,accounts,address),scope:'all-token-accounts',endpoint,checkedAt:Date.now()};
+  }catch(e){errors.push(new URL(endpoint).hostname+': '+(e.message||'Unavailable'))}
+ }
+ throw Error('Balance check unavailable. '+errors.join(' / '));
 }
